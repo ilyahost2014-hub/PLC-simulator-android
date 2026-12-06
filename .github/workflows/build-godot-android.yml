@@ -1,0 +1,53 @@
+name: Build Native Android APK (Godot 4.3)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-godot-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17 (for keytool & apksigner)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Download Godot 4.3 & Official Export Templates
+        run: |
+          mkdir -p godot_bin
+          curl -sSL -o godot_bin/godot.zip "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip"
+          unzip -q godot_bin/godot.zip -d godot_bin
+          mv godot_bin/Godot_v4.3-stable_linux.x86_64 godot_bin/godot
+          chmod +x godot_bin/godot
+
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
+          curl -sSL -o godot_bin/templates.tpz "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz"
+          unzip -q godot_bin/templates.tpz -d godot_bin/tpl
+          mv godot_bin/tpl/templates/* "$HOME/.local/share/godot/export_templates/4.3.stable/"
+
+      - name: Configure Android SDK & Debug Keystore for Godot
+        run: |
+          keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          mkdir -p "$HOME/.config/godot"
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s/debug.keystore"\nexport/android/debug_keystore_user = "androiddebugkey"\nexport/android/debug_keystore_pass = "android"\n' "$ANDROID_HOME" "$JAVA_HOME" "$PWD" > "$HOME/.config/godot/editor_settings-4.tres"
+
+      - name: Import project resources & Export Native Android APK
+        run: |
+          mkdir -p build
+          ./godot_bin/godot --headless --path . --import || true
+          ./godot_bin/godot --headless --path . --export-debug "Android" build/s7-1200-sim-godot.apk
+          ls -lh build/s7-1200-sim-godot.apk
+
+      - name: Upload Native APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: S7-1200-3D-Sim-Godot-Native-APK
+          path: build/s7-1200-sim-godot.apk
+          retention-days: 30
