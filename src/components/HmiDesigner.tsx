@@ -287,7 +287,7 @@ export const HmiDesigner: React.FC<HmiDesignerProps> = ({
         <button
           type="button"
           className="btn btn-primary"
-          onClick={() => onChangeScreen(structuredClone(DEFAULT_HMI_SCREEN))}
+          onClick={() => onChangeScreen(JSON.parse(JSON.stringify(DEFAULT_HMI_SCREEN)))}
         >
           <Sparkles size={13} /> Шаблон HMI
         </button>

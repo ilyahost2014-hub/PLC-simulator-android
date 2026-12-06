@@ -38,8 +38,8 @@ interface SimBox {
 export class FactoryScene {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
-  private composer: EffectComposer;
-  private bloomPass: UnrealBloomPass;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
@@ -166,11 +166,15 @@ export class FactoryScene {
     this.scene.background = new THREE.Color('#0a0f1a');
     this.scene.fog = new THREE.FogExp2('#0a0f1a', 0.024);
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.scene.environment = pmrem.fromScene(roomEnv, 0.04).texture;
-    roomEnv.dispose();
-    pmrem.dispose();
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const roomEnv = new RoomEnvironment();
+      this.scene.environment = pmrem.fromScene(roomEnv, 0.04).texture;
+      roomEnv.dispose();
+      pmrem.dispose();
+    } catch {
+      // Fallback safely on restricted Android WebView GPUs
+    }
 
     this.camera = new THREE.PerspectiveCamera(44, initW / initH, 0.1, 75);
     this.camera.position.set(5.2, 4.5, 6.8);
@@ -189,11 +193,17 @@ export class FactoryScene {
       this.camTargetLook = null;
     });
 
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.38, 0.52, 0.86);
-    this.composer.addPass(this.bloomPass);
-    this.composer.addPass(new OutputPass());
+    try {
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.36, 0.48, 0.88);
+      this.composer.addPass(this.bloomPass);
+      this.composer.addPass(new OutputPass());
+    } catch {
+      this.composer = null;
+      this.bloomPass = null;
+      this.ultraGraphics = false;
+    }
 
     this.setupLighting();
     this.buildFactoryHall();
@@ -1302,8 +1312,16 @@ export class FactoryScene {
     }
 
     this.controls.update();
-    if (this.ultraGraphics) this.composer.render();
-    else this.renderer.render(this.scene, this.camera);
+    if (this.ultraGraphics && this.composer) {
+      try {
+        this.composer.render();
+      } catch {
+        this.ultraGraphics = false;
+        this.renderer.render(this.scene, this.camera);
+      }
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     // Process Tank Physics (Levels 7-8)
     if (this.sceneConfig.stationType === 'tank') {
@@ -1373,7 +1391,7 @@ export class FactoryScene {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    this.composer.setSize(w, h);
+    this.composer?.setSize(w, h);
   }
 
   public inspectAtClientPoint(clientX: number, clientY: number): InspectedObjectInfo | null {
@@ -1457,7 +1475,7 @@ export class FactoryScene {
   public dispose(): void {
     this.resizeObserver.disconnect();
     this.controls.dispose();
-    this.composer.dispose();
+    this.composer?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

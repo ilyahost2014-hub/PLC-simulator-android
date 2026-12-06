@@ -58,7 +58,7 @@ function loadSavedHmi(): HmiScreen {
   } catch {
     // ignore storage errors
   }
-  return structuredClone(DEFAULT_HMI_SCREEN);
+  return JSON.parse(JSON.stringify(DEFAULT_HMI_SCREEN));
 }
 
 function loadSavedProgram(mission: MissionDefinition): PlcProgram {
@@ -71,7 +71,7 @@ function loadSavedProgram(mission: MissionDefinition): PlcProgram {
   } catch {
     // ignore
   }
-  return structuredClone(mission.starterProgram);
+  return JSON.parse(JSON.stringify(mission.starterProgram));
 }
 
 export const App: React.FC = () => {
@@ -158,7 +158,15 @@ export const App: React.FC = () => {
   // Mount 3D Factory ONCE for zero-flicker level switching
   useEffect(() => {
     if (!viewportRef.current) return;
-    const factory = new FactoryScene(viewportRef.current);
+    let factory: FactoryScene;
+    try {
+      factory = new FactoryScene(viewportRef.current);
+    } catch (err) {
+      if (viewportRef.current) {
+        viewportRef.current.innerHTML = `<div style="padding:16px;color:#fca5a5;font-size:12px;">WebGL init error: ${String(err)}</div>`;
+      }
+      return;
+    }
     factory.setMissionConfig(activeMissionRef.current.sceneConfig);
     factory.setUltraGraphics(ultraGfx);
     sceneRef.current = factory;
@@ -311,7 +319,7 @@ export const App: React.FC = () => {
 
   const handleLoadSolution = () => {
     audioRef.current.playClick();
-    setProgram(structuredClone(activeMission.solutionProgram));
+    setProgram(JSON.parse(JSON.stringify(activeMission.solutionProgram)));
     engineRef.current.coldReset();
     sceneRef.current?.resetSimulation();
     engineRef.current.setMode('RUN');
@@ -607,7 +615,7 @@ export const App: React.FC = () => {
                 objectives={objectives}
                 onSelectMission={handleSelectMission}
                 onLoadSolution={handleLoadSolution}
-                onResetStarter={() => setProgram(structuredClone(activeMission.starterProgram))}
+                onResetStarter={() => setProgram(JSON.parse(JSON.stringify(activeMission.starterProgram)))}
               />
             )}
 
