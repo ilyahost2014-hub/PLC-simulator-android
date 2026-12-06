@@ -551,7 +551,7 @@ func _render_editor_tab() -> void:
 			out_box.add_child(_make_plc_chip(n_i, "outputs", -1, i, out_node, nodes_mon.get(out_node["id"], {})))
 
 func _make_plc_chip(nw_idx: int, sec: String, br_idx: int, n_idx: int, node: Dictionary, nmon: Dictionary) -> Button:
-	var hot := bool(nmon.get("out", false)) and plc.mode == "RUN"
+	var hot: bool = bool(nmon.get("out", false)) and plc.mode == "RUN"
 	var t: String = node.get("type", "NO")
 	var sym := "| |" if t == "NO" else ("|/|" if t == "NC" else ("( )" if t == "COIL" else t))
 	if editor_lang == "FBD":
@@ -846,7 +846,7 @@ func _render_watch_tab() -> void:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 10)
 		content_box.add_child(row)
-		var val := plc.read_bool(addr)
+		var val: bool = plc.read_bool(addr)
 		var l := Label.new()
 		l.text = "%s = %s %s" % [addr, "1 (TRUE)" if val else "0 (FALSE)", "[FORCED]" if plc.is_forced(addr) else ""]
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -856,7 +856,7 @@ func _render_watch_tab() -> void:
 
 		var fb := _make_btn("Снять" if plc.is_forced(addr) else "Форс", Color(0.45, 0.30, 0.06) if plc.is_forced(addr) else Color(0.14, 0.19, 0.28), 52, 20)
 		fb.custom_minimum_size = Vector2(124, 52)
-		var a := addr
+		var a: String = str(addr)
 		fb.pressed.connect(func():
 			if plc.is_forced(a): plc.set_force(a, null)
 			else: plc.set_force(a, not plc.read_bool(a))
