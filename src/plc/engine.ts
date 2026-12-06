@@ -1,4 +1,5 @@
 import { PlcMemory } from './memory';
+import { compileScl, executeScl, SclStmt } from './scl';
 import {
   NetworkMonitorInfo,
   NodeMonitorInfo,
@@ -12,8 +13,8 @@ import {
 } from './types';
 
 /**
- * Siemens S7-1200 CPU 1214C Scan Cycle Engine.
- * Executes: Read Process Image I -> Run OB1 Networks -> Write Process Image Q.
+ * Siemens S7-1200 CPU 1214C Scan Cycle Engine (v2.0).
+ * Supports LAD/FBD networks in OB1 + compiled SCL block (FC_SCL) in the same scan cycle.
  */
 export class S71200Engine {
   public readonly memory = new PlcMemory();
@@ -28,9 +29,28 @@ export class S71200Engine {
     errorFlag: false
   };
 
+  private compiledScl: SclStmt[] = [];
+
   public loadProgram(program: PlcProgram): void {
     this.program = program;
     this.memory.setTags(program.tags);
+
+    if (program.sclEnabled && program.sclCode && program.sclCode.trim().length > 0) {
+      const res = compileScl(program.sclCode);
+      if (res.error) {
+        this.compiledScl = [];
+        this.diagnostics.errorFlag = true;
+        this.diagnostics.lastError = `SCL: ${res.error}`;
+      } else {
+        this.compiledScl = res.stmts;
+        this.diagnostics.errorFlag = false;
+        this.diagnostics.lastError = undefined;
+      }
+    } else {
+      this.compiledScl = [];
+      this.diagnostics.errorFlag = false;
+      this.diagnostics.lastError = undefined;
+    }
   }
 
   public setMode(mode: PlcMode): void {
@@ -47,13 +67,9 @@ export class S71200Engine {
     this.memory.setTags(this.program.tags);
     this.diagnostics.scanCount = 0;
     this.diagnostics.uptimeMs = 0;
-    this.diagnostics.errorFlag = false;
     this.monitor = {};
   }
 
-  /**
-   * Executes one deterministic PLC scan cycle.
-   */
   public step(dtMs: number, inputs: PhysicalInputs): PhysicalOutputs {
     const t0 = performance.now();
 
@@ -66,7 +82,6 @@ export class S71200Engine {
     this.memory.writeBoolRaw('I0.5', inputs.resetBtn);
     this.memory.writeNumberRaw('IW64', Math.max(0, Math.min(27648, Math.round(inputs.speedPotAnalog))));
 
-    // Apply any user forces from Watch Table
     this.memory.applyForces();
 
     if (this.mode === 'RUN') {
@@ -82,10 +97,13 @@ export class S71200Engine {
         this.monitor = nextMonitor;
       }
 
-      // Re-apply output forces if user forced Q tags
+      // Execute SCL block (FC_SCL) if enabled and compiled cleanly
+      if (this.program.sclEnabled && this.compiledScl.length > 0) {
+        executeScl(this.compiledScl, this.memory, dtMs);
+      }
+
       this.memory.applyForces();
     } else {
-      // In STOP mode S7-1200 zeroes process outputs
       this.memory.clearOutputs();
     }
 
@@ -93,7 +111,6 @@ export class S71200Engine {
     this.diagnostics.cycleTimeMs = Math.max(0.2, Number(elapsed.toFixed(2)));
     this.diagnostics.mode = this.mode;
 
-    // 3. Copy Process Image Q / QW to physical field actuators
     return {
       conveyorMotor: this.memory.readBool('Q0.0'),
       lampRun: this.memory.readBool('Q0.1'),
@@ -108,7 +125,6 @@ export class S71200Engine {
     const nodesMon: Record<string, NodeMonitorInfo> = {};
     const branchStates: boolean[] = [];
 
-    // 1. Evaluate parallel OR branches (if no branches exist, RLO starts true)
     let rloAfterOr = net.inputBranches.length === 0;
     for (const branch of net.inputBranches) {
       let branchRlo = true;
@@ -119,23 +135,16 @@ export class S71200Engine {
       if (branchRlo) rloAfterOr = true;
     }
 
-    // 2. Evaluate common series nodes
     let rlo = rloAfterOr;
     for (const node of net.seriesNodes) {
       rlo = this.evalNode(node, rlo, dtMs, nodesMon);
     }
 
-    // 3. Evaluate parallel outputs driven by final RLO
     for (const outNode of net.outputs) {
       this.evalNode(outNode, rlo, dtMs, nodesMon);
     }
 
-    return {
-      branchStates,
-      rloAfterOr,
-      rloFinal: rlo,
-      nodes: nodesMon
-    };
+    return { branchStates, rloAfterOr, rloFinal: rlo, nodes: nodesMon };
   }
 
   private evalNode(
@@ -185,18 +194,14 @@ export class S71200Engine {
         break;
       }
       case 'SET': {
-        if (rloIn) {
-          this.memory.writeBool(node.operand, true);
-        }
+        if (rloIn) this.memory.writeBool(node.operand, true);
         const cur = this.memory.readBool(node.operand);
         rloOut = cur;
         valueText = cur ? 'S=1' : '0';
         break;
       }
       case 'RESET': {
-        if (rloIn) {
-          this.memory.writeBool(node.operand, false);
-        }
+        if (rloIn) this.memory.writeBool(node.operand, false);
         const cur = this.memory.readBool(node.operand);
         rloOut = rloIn;
         valueText = cur ? '1' : 'R=0';
@@ -265,11 +270,8 @@ export class S71200Engine {
         const pv = node.preset ?? 5;
         const inst = this.memory.getOrCreateCounter(node.instanceDb ?? node.operand, pv);
         const resetSig = node.operand2 ? this.memory.readBool(node.operand2) : false;
-        if (resetSig) {
-          inst.cv = 0;
-        } else if (rloIn && !inst.cuPrev) {
-          inst.cv += 1;
-        }
+        if (resetSig) inst.cv = 0;
+        else if (rloIn && !inst.cuPrev) inst.cv += 1;
         inst.cuPrev = rloIn;
         inst.q = inst.cv >= pv;
         rloOut = inst.q;
@@ -280,11 +282,8 @@ export class S71200Engine {
         const pv = node.preset ?? 5;
         const inst = this.memory.getOrCreateCounter(node.instanceDb ?? node.operand, pv);
         const loadSig = node.operand2 ? this.memory.readBool(node.operand2) : false;
-        if (loadSig) {
-          inst.cv = pv;
-        } else if (rloIn && !inst.cdPrev) {
-          inst.cv = Math.max(0, inst.cv - 1);
-        }
+        if (loadSig) inst.cv = pv;
+        else if (rloIn && !inst.cdPrev) inst.cv = Math.max(0, inst.cv - 1);
         inst.cdPrev = rloIn;
         inst.q = inst.cv <= 0;
         rloOut = inst.q;
@@ -312,9 +311,7 @@ export class S71200Engine {
       }
       case 'MOVE': {
         const val = this.memory.readNumber(node.operand);
-        if (rloIn && node.outOperand) {
-          this.memory.writeNumber(node.outOperand, val);
-        }
+        if (rloIn && node.outOperand) this.memory.writeNumber(node.outOperand, val);
         rloOut = rloIn;
         valueText = `${Math.round(val)}`;
         break;
@@ -330,9 +327,7 @@ export class S71200Engine {
         if (node.type === 'SUB') res = a - b;
         if (node.type === 'MUL') res = a * b;
         if (node.type === 'DIV') res = b !== 0 ? a / b : 0;
-        if (rloIn && node.outOperand) {
-          this.memory.writeNumber(node.outOperand, res);
-        }
+        if (rloIn && node.outOperand) this.memory.writeNumber(node.outOperand, res);
         rloOut = rloIn;
         valueText = `=${Number(res.toFixed(2))}`;
         break;
@@ -342,9 +337,7 @@ export class S71200Engine {
         const maxV = node.maxVal ?? 27648;
         const val = this.memory.readNumber(node.operand);
         const norm = maxV !== minV ? (val - minV) / (maxV - minV) : 0;
-        if (rloIn && node.outOperand) {
-          this.memory.writeNumber(node.outOperand, norm);
-        }
+        if (rloIn && node.outOperand) this.memory.writeNumber(node.outOperand, norm);
         rloOut = rloIn;
         valueText = `${(norm * 100).toFixed(0)}%`;
         break;
@@ -354,20 +347,14 @@ export class S71200Engine {
         const maxV = node.maxVal ?? 27648;
         const norm = this.memory.readNumber(node.operand);
         const scaled = minV + norm * (maxV - minV);
-        if (rloIn && node.outOperand) {
-          this.memory.writeNumber(node.outOperand, scaled);
-        }
+        if (rloIn && node.outOperand) this.memory.writeNumber(node.outOperand, scaled);
         rloOut = rloIn;
         valueText = `${Math.round(scaled)}`;
         break;
       }
     }
 
-    mon[node.id] = {
-      energizedIn: rloIn,
-      energizedOut: rloOut,
-      valueText
-    };
+    mon[node.id] = { energizedIn: rloIn, energizedOut: rloOut, valueText };
     return rloOut;
   }
 }

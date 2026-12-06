@@ -1,23 +1,43 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  Code2,
   Cpu,
+  LayoutDashboard,
   Maximize2,
   Minimize2,
   Play,
   RotateCcw,
+  Sparkles,
   Square,
   Target
 } from 'lucide-react';
 import { MISSIONS, MissionDefinition, MissionObjective } from './levels/missions';
 import { S71200Engine } from './plc/engine';
-import { PhysicalInputs, PhysicalOutputs, PlcMode, PlcProgram } from './plc/types';
+import { HmiScreen, PhysicalInputs, PhysicalOutputs, PlcMode, PlcProgram } from './plc/types';
 import { CameraPreset, FactoryScene } from './scene/FactoryScene';
 import { PlcEditor } from './components/PlcEditor';
+import { SclEditor } from './components/SclEditor';
+import { DEFAULT_HMI_SCREEN, HmiDesigner } from './components/HmiDesigner';
 import { WatchTable } from './components/WatchTable';
 import { MissionPanel } from './components/MissionPanel';
 
-type WorkspaceTab = 'mission' | 'editor' | 'watch';
+type WorkspaceTab = 'mission' | 'editor' | 'scl' | 'hmi' | 'watch';
+
+const HMI_STORAGE_KEY = 's7_1200_hmi_v2';
+
+function loadSavedHmi(): HmiScreen {
+  try {
+    const raw = localStorage.getItem(HMI_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as HmiScreen;
+      if (parsed && Array.isArray(parsed.widgets)) return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return structuredClone(DEFAULT_HMI_SCREEN);
+}
 
 export const App: React.FC = () => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -26,12 +46,13 @@ export const App: React.FC = () => {
 
   const [activeMission, setActiveMission] = useState<MissionDefinition>(MISSIONS[0]);
   const [program, setProgram] = useState<PlcProgram>(MISSIONS[0].starterProgram);
+  const [hmiScreen, setHmiScreen] = useState<HmiScreen>(loadSavedHmi);
   const [plcMode, setPlcMode] = useState<PlcMode>('STOP');
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('mission');
   const [expanded3D, setExpanded3D] = useState<boolean>(false);
+  const [ultraGfx, setUltraGfx] = useState<boolean>(true);
   const [camPreset, setCamPreset] = useState<CameraPreset>('overview');
 
-  // Interactive operator panel state
   const panelRef = useRef({
     startBtn: false,
     stopBtn: false,
@@ -43,20 +64,26 @@ export const App: React.FC = () => {
   const [jamActive, setJamActive] = useState(false);
   const [speedPot, setSpeedPot] = useState(18500);
 
-  // Periodic UI sync for live monitoring & mission checklist (10 Hz to keep React ultra-fast)
   const [uiTick, setUiTick] = useState(0);
   const [objectives, setObjectives] = useState<MissionObjective[]>([]);
 
-  // Load program into engine whenever edited
   useEffect(() => {
     engineRef.current.loadProgram(program);
   }, [program]);
 
-  // Mount Three.js 3D Factory & run 60Hz deterministic simulation loop
+  useEffect(() => {
+    try {
+      localStorage.setItem(HMI_STORAGE_KEY, JSON.stringify(hmiScreen));
+    } catch {
+      // ignore storage errors
+    }
+  }, [hmiScreen]);
+
   useEffect(() => {
     if (!viewportRef.current) return;
     const factory = new FactoryScene(viewportRef.current);
     factory.setMissionConfig(activeMission.sceneConfig);
+    factory.setUltraGraphics(ultraGfx);
     sceneRef.current = factory;
 
     let rafId = 0;
@@ -85,10 +112,7 @@ export const App: React.FC = () => {
       const dtMs = Math.min(50, Math.max(1, now - lastTime));
       lastTime = now;
 
-      // 1. Run S7-1200 scan cycle
       lastOutputs = engineRef.current.step(dtMs, lastInputs);
-
-      // 2. Advance 3D physics & read physical sensors
       lastInputs = factory.update(
         dtMs / 1000,
         engineRef.current.mode,
@@ -96,7 +120,6 @@ export const App: React.FC = () => {
         panelRef.current
       );
 
-      // 3. Throttled React HUD/Editor sync (~10 Hz)
       uiAccum += dtMs;
       if (uiAccum >= 100) {
         uiAccum = 0;
@@ -115,6 +138,12 @@ export const App: React.FC = () => {
       sceneRef.current = null;
     };
   }, [activeMission]);
+
+  const toggleUltra = () => {
+    const next = !ultraGfx;
+    setUltraGfx(next);
+    sceneRef.current?.setUltraGraphics(next);
+  };
 
   const toggleRunStop = () => {
     const next: PlcMode = plcMode === 'RUN' ? 'STOP' : 'RUN';
@@ -157,11 +186,10 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
-      {/* Top Industrial PLC Bar */}
       <header className="top-bar">
         <div className="brand-chip">
           <span className={`brand-dot ${plcMode === 'RUN' ? 'run' : ''}`} />
-          <span>S7-1200 3D</span>
+          <span>S7-1200 v2</span>
           <span style={{ fontSize: 10, color: '#94a3b8', fontWeight: 500 }}>
             Ур.{activeMission.level}
           </span>
@@ -182,17 +210,15 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {/* 3D Industrial Factory Viewport */}
       <section className={`viewport-section ${expanded3D ? 'expanded' : ''}`}>
         <div ref={viewportRef} className="viewport-canvas" />
 
-        {/* Camera Preset Pills */}
         <div className="hud-top-left">
           {(
             [
               ['overview', 'Общий'],
               ['conveyor', 'Конвейер'],
-              ['plc', 'ПЛК S7'],
+              ['plc', 'Шкаф S7'],
               ['sorting', 'Толкатель']
             ] as [CameraPreset, string][]
           ).map(([id, label]) => (
@@ -210,6 +236,15 @@ export const App: React.FC = () => {
         <div className="hud-top-right">
           <button
             type="button"
+            className={`hud-pill ${ultraGfx ? 'active' : ''}`}
+            onClick={toggleUltra}
+            title="Переключить Bloom и Ультра-графику"
+          >
+            <Sparkles size={11} style={{ marginRight: 3, verticalAlign: -1 }} />
+            {ultraGfx ? 'Ультра' : 'Баланс'}
+          </button>
+          <button
+            type="button"
             className="hud-pill"
             onClick={() => setExpanded3D((v) => !v)}
             title="Развернуть 3D"
@@ -218,7 +253,6 @@ export const App: React.FC = () => {
           </button>
         </div>
 
-        {/* Physical Operator Control Panel Overlay */}
         <div className="operator-dock">
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
             <button
@@ -319,7 +353,6 @@ export const App: React.FC = () => {
         </div>
       </section>
 
-      {/* Bottom Engineering Workspace (Missions / LAD-FBD Editor / Watch Table) */}
       <section className="workspace-section">
         <nav className="tab-bar">
           <button
@@ -327,21 +360,35 @@ export const App: React.FC = () => {
             className={`tab-btn ${activeTab === 'mission' ? 'active' : ''}`}
             onClick={() => setActiveTab('mission')}
           >
-            <Target size={14} /> Задание
+            <Target size={13} /> Задачи
           </button>
           <button
             type="button"
             className={`tab-btn ${activeTab === 'editor' ? 'active' : ''}`}
             onClick={() => setActiveTab('editor')}
           >
-            <Cpu size={14} /> LAD / FBD
+            <Cpu size={13} /> LAD/FBD
+          </button>
+          <button
+            type="button"
+            className={`tab-btn ${activeTab === 'scl' ? 'active' : ''}`}
+            onClick={() => setActiveTab('scl')}
+          >
+            <Code2 size={13} /> SCL
+          </button>
+          <button
+            type="button"
+            className={`tab-btn ${activeTab === 'hmi' ? 'active' : ''}`}
+            onClick={() => setActiveTab('hmi')}
+          >
+            <LayoutDashboard size={13} /> HMI
           </button>
           <button
             type="button"
             className={`tab-btn ${activeTab === 'watch' ? 'active' : ''}`}
             onClick={() => setActiveTab('watch')}
           >
-            <Activity size={14} /> Watch Table
+            <Activity size={13} /> Watch
           </button>
         </nav>
 
@@ -363,6 +410,26 @@ export const App: React.FC = () => {
               monitor={engineRef.current.monitor}
               isRunning={plcMode === 'RUN'}
               onChangeProgram={setProgram}
+            />
+          )}
+
+          {activeTab === 'scl' && (
+            <SclEditor
+              enabled={Boolean(program.sclEnabled)}
+              code={program.sclCode ?? ''}
+              onChange={(sclEnabled, sclCode) =>
+                setProgram((prev) => ({ ...prev, sclEnabled, sclCode }))
+              }
+            />
+          )}
+
+          {activeTab === 'hmi' && (
+            <HmiDesigner
+              screen={hmiScreen}
+              engine={engineRef.current}
+              tags={program.tags}
+              tick={uiTick}
+              onChangeScreen={setHmiScreen}
             />
           )}
 

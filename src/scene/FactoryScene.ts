@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { MissionSceneConfig, SimulationMetrics } from '../levels/missions';
 import { PhysicalInputs, PhysicalOutputs, PlcMode } from '../plc/types';
 import {
@@ -32,16 +36,20 @@ interface SimBox {
 export class FactoryScene {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
+  private composer: EffectComposer;
+  private bloomPass: UnrealBloomPass;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
+
+  public ultraGraphics = true;
 
   // Dynamic visual references
   private beltMap!: THREE.CanvasTexture;
   private beltBump!: THREE.CanvasTexture;
   private rollers: THREE.Mesh[] = [];
   private pusherRodGroup!: THREE.Group;
-  private pusherExtension = 0; // 0..1
+  private pusherExtension = 0;
 
   private exitLaserMesh!: THREE.Mesh;
   private exitLedMat!: THREE.MeshStandardMaterial;
@@ -60,6 +68,15 @@ export class FactoryScene {
   private plcInputLedMats: THREE.MeshStandardMaterial[] = [];
   private plcOutputLedMats: THREE.MeshStandardMaterial[] = [];
 
+  // Live 3D SINAMICS VFD OLED screen + 3D KTP700 HMI display
+  private vfdCanvas!: HTMLCanvasElement;
+  private vfdTex!: THREE.CanvasTexture;
+  private lastVfdText = '';
+
+  private hmi3dCanvas!: HTMLCanvasElement;
+  private hmi3dTex!: THREE.CanvasTexture;
+  private hmi3dRedrawAccum = 0;
+
   // Shared box assets
   private goodBoxMat!: THREE.MeshStandardMaterial;
   private rejectBoxMat!: THREE.MeshStandardMaterial;
@@ -68,7 +85,7 @@ export class FactoryScene {
   private boxes: SimBox[] = [];
   private nextBoxId = 1;
   private spawnTimer = 0;
-  private currentBeltSpeed = 0; // m/s
+  private currentBeltSpeed = 0;
   private jamSimulated = false;
 
   // Smooth camera transition
@@ -93,26 +110,28 @@ export class FactoryScene {
 
   constructor(container: HTMLElement) {
     this.container = container;
+    const initW = container.clientWidth || 360;
+    const initH = container.clientHeight || 300;
 
-    // 1. High-DPI WebGL Renderer tuned for flagship mobile GPUs (iQOO 15 / Snapdragon)
+    // 1. Flagship WebGL Renderer tuned for iQOO 15 (Snapdragon + 12GB RAM)
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
       alpha: false
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
-    this.renderer.setSize(container.clientWidth || 360, container.clientHeight || 300);
+    this.renderer.setSize(initW, initH);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.toneMappingExposure = 1.15;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
 
-    // 2. Scene + Procedural Studio/Factory IBL Reflections
+    // 2. Scene + Studio/Factory IBL Reflections
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#0c111b');
-    this.scene.fog = new THREE.FogExp2('#0c111b', 0.032);
+    this.scene.background = new THREE.Color('#0a0f1a');
+    this.scene.fog = new THREE.FogExp2('#0a0f1a', 0.026);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const roomEnv = new RoomEnvironment();
@@ -121,39 +140,48 @@ export class FactoryScene {
     pmrem.dispose();
 
     // 3. Camera + Mobile Touch OrbitControls
-    this.camera = new THREE.PerspectiveCamera(
-      44,
-      (container.clientWidth || 360) / (container.clientHeight || 300),
-      0.1,
-      60
-    );
+    this.camera = new THREE.PerspectiveCamera(44, initW / initH, 0.1, 70);
     this.camera.position.set(4.8, 4.3, 6.4);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.07;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.04;
-    this.controls.minDistance = 2.0;
-    this.controls.maxDistance = 15.0;
+    this.controls.minDistance = 1.8;
+    this.controls.maxDistance = 16.0;
     this.controls.target.set(0.2, 1.1, 0);
     this.controls.update();
 
-    // Cancel camera tween if user touches the screen
     this.controls.addEventListener('start', () => {
       this.camTargetPos = null;
       this.camTargetLook = null;
     });
 
-    // 4. Build Lights, Floor, Conveyor, S7-1200, Sensors, Pusher, Bins
+    // 4. Post-Processing Pipeline (UnrealBloomPass for Lasers, LEDs, High-Bay Lights)
+    this.composer = new EffectComposer(this.renderer);
+    const renderPass = new RenderPass(this.scene, this.camera);
+    this.composer.addPass(renderPass);
+
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(initW, initH),
+      0.38, // strength
+      0.52, // radius
+      0.86  // threshold: only bright emissive LEDs, lasers & lights bloom
+    );
+    this.composer.addPass(this.bloomPass);
+
+    const outputPass = new OutputPass();
+    this.composer.addPass(outputPass);
+
+    // 5. Build Factory Hall, Lights, Conveyor, Sensors, Safety Guard, S7-1200 + SINAMICS + 3D HMI
     this.setupLighting();
-    this.buildEnvironment();
+    this.buildFactoryHall();
     this.buildConveyor();
     this.buildSensorsAndPusher();
     this.buildStackLight();
-    this.buildSiemensS71200();
+    this.buildControlCabinet();
     this.buildBins();
 
-    // Shared box PBR materials
     this.goodBoxMat = new THREE.MeshStandardMaterial({
       map: createCardboardTexture(false),
       roughness: 0.78,
@@ -161,12 +189,18 @@ export class FactoryScene {
     });
     this.rejectBoxMat = new THREE.MeshStandardMaterial({
       map: createCardboardTexture(true),
-      roughness: 0.42,
-      metalness: 0.28
+      roughness: 0.38,
+      metalness: 0.32
     });
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
+  }
+
+  public setUltraGraphics(enabled: boolean): void {
+    this.ultraGraphics = enabled;
+    this.renderer.setPixelRatio(enabled ? Math.min(window.devicePixelRatio || 1, 2.5) : Math.min(window.devicePixelRatio || 1, 1.5));
+    this.handleResize();
   }
 
   private createEmptyMetrics(): SimulationMetrics {
@@ -216,8 +250,8 @@ export class FactoryScene {
       this.camTargetPos = new THREE.Vector3(0.5, 3.1, 5.2);
       this.camTargetLook = new THREE.Vector3(0.2, 1.0, 0);
     } else if (preset === 'plc') {
-      this.camTargetPos = new THREE.Vector3(-2.6, 2.2, 3.8);
-      this.camTargetLook = new THREE.Vector3(-2.5, 1.35, 1.85);
+      this.camTargetPos = new THREE.Vector3(-2.35, 2.05, 3.65);
+      this.camTargetLook = new THREE.Vector3(-2.35, 1.48, 1.85);
     } else if (preset === 'sorting') {
       this.camTargetPos = new THREE.Vector3(2.4, 2.7, 3.6);
       this.camTargetLook = new THREE.Vector3(0.3, 1.2, 0.2);
@@ -225,49 +259,88 @@ export class FactoryScene {
   }
 
   private setupLighting(): void {
-    const hemi = new THREE.HemisphereLight('#b8d4ff', '#1e293b', 0.65);
+    const hemi = new THREE.HemisphereLight('#c8e1ff', '#1e293b', 0.65);
     this.scene.add(hemi);
 
-    // Main factory overhead key light with crisp 2048x2048 shadows
-    const dir = new THREE.DirectionalLight('#fff8ed', 2.2);
-    dir.position.set(5.5, 9.5, 6.0);
+    const dir = new THREE.DirectionalLight('#fff7eb', 2.25);
+    dir.position.set(5.5, 9.8, 6.2);
     dir.castShadow = true;
     dir.shadow.mapSize.width = 2048;
     dir.shadow.mapSize.height = 2048;
     dir.shadow.camera.near = 1;
-    dir.shadow.camera.far = 25;
-    dir.shadow.camera.left = -7.5;
-    dir.shadow.camera.right = 7.5;
-    dir.shadow.camera.top = 7.5;
-    dir.shadow.camera.bottom = -7.5;
+    dir.shadow.camera.far = 26;
+    dir.shadow.camera.left = -8;
+    dir.shadow.camera.right = 8;
+    dir.shadow.camera.top = 8;
+    dir.shadow.camera.bottom = -8;
     dir.shadow.bias = -0.0004;
     this.scene.add(dir);
 
-    // Cool industrial rim light
-    const rim = new THREE.DirectionalLight('#38bdf8', 0.9);
-    rim.position.set(-6, 5, -5);
+    const rim = new THREE.DirectionalLight('#38bdf8', 1.0);
+    rim.position.set(-6.5, 5.2, -5.5);
     this.scene.add(rim);
   }
 
-  private buildEnvironment(): void {
+  private buildFactoryHall(): void {
     const floorTex = createFactoryFloorTexture();
-    const floorGeo = new THREE.PlaneGeometry(34, 34);
+    const floorGeo = new THREE.PlaneGeometry(38, 38);
     const floorMat = new THREE.MeshStandardMaterial({
       map: floorTex,
-      roughness: 0.42,
-      metalness: 0.18
+      roughness: 0.36,
+      metalness: 0.22
     });
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     this.scene.add(floor);
 
-    // Safety perimeter painted line around the conveyor cell
-    const borderGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(11.4, 0.01, 5.2));
+    // Safety perimeter line
+    const borderGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(11.6, 0.01, 5.4));
     const borderMat = new THREE.LineBasicMaterial({ color: '#f59e0b' });
     const border = new THREE.LineSegments(borderGeo, borderMat);
     border.position.set(0.3, 0.012, 0.5);
     this.scene.add(border);
+
+    // Industrial steel columns + overhead truss & High-Bay LED lights
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: '#1e293b',
+      metalness: 0.72,
+      roughness: 0.38
+    });
+    const ledStripMat = new THREE.MeshStandardMaterial({
+      color: '#e0f2fe',
+      emissive: '#bae6fd',
+      emissiveIntensity: 2.2
+    });
+
+    const colCoords: [number, number][] = [
+      [-6.5, -4.2],
+      [6.8, -4.2],
+      [-6.5, 4.8],
+      [6.8, 4.8]
+    ];
+    for (const [cx, cz] of colCoords) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.34, 6.2, 0.34), steelMat);
+      col.position.set(cx, 3.1, cz);
+      col.castShadow = true;
+      col.receiveShadow = true;
+      this.scene.add(col);
+    }
+
+    // Overhead roof beams & High-Bay LED strips
+    for (const bx of [-3.2, 3.2]) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.28, 9.2), steelMat);
+      beam.position.set(bx, 5.8, 0.3);
+      this.scene.add(beam);
+
+      const fixture = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 1.8), steelMat);
+      fixture.position.set(bx, 5.62, 0);
+      this.scene.add(fixture);
+
+      const led = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.03, 1.6), ledStripMat);
+      led.position.set(bx, 5.56, 0);
+      this.scene.add(led);
+    }
   }
 
   private buildConveyor(): void {
@@ -278,45 +351,43 @@ export class FactoryScene {
 
     const aluMat = new THREE.MeshStandardMaterial({
       color: '#cbd5e1',
-      metalness: 0.82,
-      roughness: 0.28
+      metalness: 0.85,
+      roughness: 0.24
     });
     const darkSteelMat = new THREE.MeshStandardMaterial({
       color: '#1e293b',
-      metalness: 0.65,
-      roughness: 0.38
+      metalness: 0.68,
+      roughness: 0.36
     });
     const siemensBlueMat = new THREE.MeshStandardMaterial({
       color: '#009999',
-      metalness: 0.45,
-      roughness: 0.35
+      metalness: 0.48,
+      roughness: 0.32
     });
 
-    // Belt surface with scrolling PBR chevron texture
     const { map, bumpMap } = createConveyorBeltTextures();
     this.beltMap = map;
     this.beltBump = bumpMap;
-    // Rotate belt texture so chevrons move along +X
     this.beltMap.center.set(0.5, 0.5);
     this.beltMap.rotation = -Math.PI / 2;
     this.beltBump.center.set(0.5, 0.5);
     this.beltBump.rotation = -Math.PI / 2;
 
-    const beltGeo = new THREE.BoxGeometry(length, 0.08, width - 0.12);
-    const beltMat = new THREE.MeshStandardMaterial({
-      map: this.beltMap,
-      bumpMap: this.beltBump,
-      bumpScale: 0.025,
-      roughness: 0.72,
-      metalness: 0.12
-    });
-    const belt = new THREE.Mesh(beltGeo, beltMat);
+    const belt = new THREE.Mesh(
+      new THREE.BoxGeometry(length, 0.08, width - 0.12),
+      new THREE.MeshStandardMaterial({
+        map: this.beltMap,
+        bumpMap: this.beltBump,
+        bumpScale: 0.028,
+        roughness: 0.72,
+        metalness: 0.12
+      })
+    );
     belt.position.set(0, beltY - 0.04, 0);
     belt.receiveShadow = true;
     belt.castShadow = true;
     group.add(belt);
 
-    // Side extruded aluminum rails
     const railGeo = new THREE.BoxGeometry(length + 0.25, 0.18, 0.08);
     const frontRail = new THREE.Mesh(railGeo, aluMat);
     frontRail.position.set(0, beltY - 0.02, width / 2);
@@ -330,11 +401,10 @@ export class FactoryScene {
     backRail.receiveShadow = true;
     group.add(backRail);
 
-    // Guide rails above belt (with gap at x = 0 on front side for reject chute!)
     const guideMat = new THREE.MeshStandardMaterial({
       color: '#38bdf8',
-      metalness: 0.5,
-      roughness: 0.3
+      metalness: 0.55,
+      roughness: 0.28
     });
     const backGuide = new THREE.Mesh(new THREE.BoxGeometry(length, 0.05, 0.03), guideMat);
     backGuide.position.set(0, beltY + 0.12, -width / 2 + 0.04);
@@ -348,13 +418,13 @@ export class FactoryScene {
     frontGuideRight.position.set(2.5, beltY + 0.12, width / 2 - 0.04);
     group.add(frontGuideRight);
 
-    // End stainless steel rollers
+    // End rollers
     const rollerGeo = new THREE.CylinderGeometry(0.11, 0.11, width - 0.06, 24);
     rollerGeo.rotateX(Math.PI / 2);
     const rollerMat = new THREE.MeshStandardMaterial({
       color: '#e2e8f0',
-      metalness: 0.9,
-      roughness: 0.2
+      metalness: 0.92,
+      roughness: 0.16
     });
     for (const rx of [-length / 2, length / 2]) {
       const roller = new THREE.Mesh(rollerGeo, rollerMat);
@@ -364,11 +434,10 @@ export class FactoryScene {
       this.rollers.push(roller);
     }
 
-    // 4 pairs of heavy steel legs + crossbars
-    const legPositions = [-3.6, -1.2, 1.2, 3.6];
+    // Legs
     const legGeo = new THREE.BoxGeometry(0.09, beltY - 0.08, 0.09);
     const footGeo = new THREE.CylinderGeometry(0.09, 0.11, 0.04, 16);
-    for (const lx of legPositions) {
+    for (const lx of [-3.6, -1.2, 1.2, 3.6]) {
       for (const lz of [-width / 2 + 0.04, width / 2 - 0.04]) {
         const leg = new THREE.Mesh(legGeo, darkSteelMat);
         leg.position.set(lx, (beltY - 0.08) / 2, lz);
@@ -385,7 +454,7 @@ export class FactoryScene {
       group.add(cross);
     }
 
-    // Siemens-style 3-phase drive motor & gearbox at drive end
+    // Siemens 3-phase motor & gearbox
     const motorGroup = new THREE.Group();
     motorGroup.position.set(-length / 2 + 0.25, beltY - 0.12, -width / 2 - 0.35);
     const gearbox = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.26), darkSteelMat);
@@ -411,8 +480,8 @@ export class FactoryScene {
   private buildSensorsAndPusher(): void {
     const aluMat = new THREE.MeshStandardMaterial({
       color: '#94a3b8',
-      metalness: 0.85,
-      roughness: 0.25
+      metalness: 0.86,
+      roughness: 0.22
     });
     const sensorBodyMat = new THREE.MeshStandardMaterial({
       color: '#1e293b',
@@ -420,18 +489,15 @@ export class FactoryScene {
       roughness: 0.4
     });
 
-    // 1. Exit Photoelectric Sensor (I0.3) at x = 2.6
+    // Exit Photoelectric Sensor (I0.3) at x = 2.6
     const exitX = 2.6;
     const postGeo = new THREE.BoxGeometry(0.06, 1.35, 0.06);
-    const backPost = new THREE.Mesh(postGeo, aluMat);
-    backPost.position.set(exitX, 0.675, -0.74);
-    backPost.castShadow = true;
-    this.scene.add(backPost);
-
-    const frontPost = new THREE.Mesh(postGeo, aluMat);
-    frontPost.position.set(exitX, 0.675, 0.74);
-    frontPost.castShadow = true;
-    this.scene.add(frontPost);
+    for (const pz of [-0.74, 0.74]) {
+      const post = new THREE.Mesh(postGeo, aluMat);
+      post.position.set(exitX, 0.675, pz);
+      post.castShadow = true;
+      this.scene.add(post);
+    }
 
     const emitter = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, 0.12), sensorBodyMat);
     emitter.position.set(exitX, 1.24, -0.68);
@@ -439,7 +505,7 @@ export class FactoryScene {
 
     const reflector = new THREE.Mesh(
       new THREE.BoxGeometry(0.1, 0.14, 0.04),
-      new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.9, roughness: 0.1 })
+      new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.92, roughness: 0.1 })
     );
     reflector.position.set(exitX, 1.24, 0.68);
     this.scene.add(reflector);
@@ -453,29 +519,28 @@ export class FactoryScene {
     exitLed.position.set(exitX, 1.34, -0.68);
     this.scene.add(exitLed);
 
-    const laserGeo = new THREE.CylinderGeometry(0.012, 0.012, 1.32, 8);
+    const laserGeo = new THREE.CylinderGeometry(0.013, 0.013, 1.32, 8);
     laserGeo.rotateX(Math.PI / 2);
-    const laserMat = new THREE.MeshBasicMaterial({
-      color: '#ef4444',
-      transparent: true,
-      opacity: 0.85
-    });
-    this.exitLaserMesh = new THREE.Mesh(laserGeo, laserMat);
+    this.exitLaserMesh = new THREE.Mesh(
+      laserGeo,
+      new THREE.MeshStandardMaterial({
+        color: '#ef4444',
+        emissive: '#ff2222',
+        emissiveIntensity: 2.8
+      })
+    );
     this.exitLaserMesh.position.set(exitX, 1.24, 0);
     this.scene.add(this.exitLaserMesh);
 
-    // 2. Height Inspection Gantry (I0.4) at x = 0.0
+    // Height Inspection Gantry (I0.4) at x = -0.35
     const archGroup = new THREE.Group();
     const tallPostGeo = new THREE.BoxGeometry(0.08, 1.95, 0.08);
-    const p1 = new THREE.Mesh(tallPostGeo, aluMat);
-    p1.position.set(-0.35, 0.975, -0.78);
-    p1.castShadow = true;
-    archGroup.add(p1);
-
-    const p2 = new THREE.Mesh(tallPostGeo, aluMat);
-    p2.position.set(-0.35, 0.975, 0.78);
-    p2.castShadow = true;
-    archGroup.add(p2);
+    for (const pz of [-0.78, 0.78]) {
+      const p = new THREE.Mesh(tallPostGeo, aluMat);
+      p.position.set(-0.35, 0.975, pz);
+      p.castShadow = true;
+      archGroup.add(p);
+    }
 
     const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 1.64), aluMat);
     topBar.position.set(-0.35, 1.92, 0);
@@ -491,20 +556,37 @@ export class FactoryScene {
     hLed.position.set(-0.35, 1.98, 0);
     archGroup.add(hLed);
 
-    const hLaserGeo = new THREE.CylinderGeometry(0.012, 0.012, 1.48, 8);
+    const hLaserGeo = new THREE.CylinderGeometry(0.013, 0.013, 1.48, 8);
     hLaserGeo.rotateX(Math.PI / 2);
     this.heightLaserMesh = new THREE.Mesh(
       hLaserGeo,
-      new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.85 })
+      new THREE.MeshStandardMaterial({
+        color: '#38bdf8',
+        emissive: '#38bdf8',
+        emissiveIntensity: 2.8
+      })
     );
     this.heightLaserMesh.position.set(-0.35, 1.64, 0);
     archGroup.add(this.heightLaserMesh);
     this.scene.add(archGroup);
 
-    // 3. Pneumatic Reject Pusher Cylinder (Q0.2) at x = 0.0, back side
+    // Transparent Polycarbonate Safety Hood over Sorting Zone
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: '#bae6fd',
+      transparent: true,
+      opacity: 0.24,
+      roughness: 0.08,
+      metalness: 0.05,
+      reflectivity: 0.9
+    });
+    const topGlass = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.03, 1.5), glassMat);
+    topGlass.position.set(0.05, 1.92, 0);
+    this.scene.add(topGlass);
+
+    // Pneumatic Reject Pusher Cylinder (Q0.2)
     const cylBase = new THREE.Mesh(
       new THREE.BoxGeometry(0.24, 0.24, 0.95),
-      new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.75, roughness: 0.3 })
+      new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.78, roughness: 0.28 })
     );
     cylBase.position.set(0.05, 1.24, -1.22);
     cylBase.castShadow = true;
@@ -520,8 +602,8 @@ export class FactoryScene {
 
     const chromeMat = new THREE.MeshStandardMaterial({
       color: '#f8fafc',
-      metalness: 0.96,
-      roughness: 0.12
+      metalness: 0.98,
+      roughness: 0.1
     });
     const rod = new THREE.Mesh(
       new THREE.CylinderGeometry(0.038, 0.038, 1.15, 16).rotateX(Math.PI / 2),
@@ -558,22 +640,19 @@ export class FactoryScene {
       color: '#16a34a',
       emissive: '#22c55e',
       emissiveIntensity: 0.08,
-      roughness: 0.25,
-      metalness: 0.1
+      roughness: 0.2
     });
     this.stackAmberMat = new THREE.MeshStandardMaterial({
       color: '#d97706',
       emissive: '#f59e0b',
       emissiveIntensity: 0.08,
-      roughness: 0.25,
-      metalness: 0.1
+      roughness: 0.2
     });
     this.stackRedMat = new THREE.MeshStandardMaterial({
       color: '#dc2626',
       emissive: '#ef4444',
       emissiveIntensity: 0.08,
-      roughness: 0.25,
-      metalness: 0.1
+      roughness: 0.2
     });
 
     const domeGeo = new THREE.CylinderGeometry(0.095, 0.095, 0.18, 20);
@@ -596,74 +675,71 @@ export class FactoryScene {
     cap.position.set(mastX, 2.76, mastZ);
     this.scene.add(cap);
 
-    this.stackLight = new THREE.PointLight('#22c55e', 0, 5);
+    this.stackLight = new THREE.PointLight('#22c55e', 0, 5.5);
     this.stackLight.position.set(mastX, 2.45, mastZ);
     this.scene.add(this.stackLight);
   }
 
-  private buildSiemensS71200(): void {
-    // Control cabinet pedestal in front-left showing live S7-1200 CPU 1214C on DIN rail
+  private buildControlCabinet(): void {
     const cabinet = new THREE.Group();
-    cabinet.position.set(-2.5, 0, 1.85);
+    cabinet.position.set(-2.35, 0, 1.85);
     cabinet.rotation.y = 0.22;
 
     const stand = new THREE.Mesh(
-      new THREE.BoxGeometry(0.95, 1.15, 0.42),
-      new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.4, roughness: 0.5 })
+      new THREE.BoxGeometry(1.45, 1.15, 0.44),
+      new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.45, roughness: 0.48 })
     );
     stand.position.set(0, 0.575, 0);
     stand.castShadow = true;
     stand.receiveShadow = true;
     cabinet.add(stand);
 
-    // Backplate & DIN rail
     const backplate = new THREE.Mesh(
-      new THREE.BoxGeometry(1.05, 0.72, 0.05),
-      new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.6, roughness: 0.4 })
+      new THREE.BoxGeometry(1.52, 0.78, 0.05),
+      new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.65, roughness: 0.38 })
     );
-    backplate.position.set(0, 1.48, -0.06);
+    backplate.position.set(0, 1.5, -0.06);
     backplate.castShadow = true;
     cabinet.add(backplate);
 
     const dinRail = new THREE.Mesh(
-      new THREE.BoxGeometry(0.96, 0.07, 0.03),
-      new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.9, roughness: 0.2 })
+      new THREE.BoxGeometry(1.42, 0.07, 0.03),
+      new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.92, roughness: 0.18 })
     );
-    dinRail.position.set(0, 1.48, -0.02);
+    dinRail.position.set(0, 1.5, -0.02);
     cabinet.add(dinRail);
 
-    // Siemens S7-1200 CPU 1214C body
+    // 1. Siemens S7-1200 CPU 1214C (left side of DIN rail)
+    const plcX = -0.34;
     const plcBody = new THREE.Mesh(
       new THREE.BoxGeometry(0.56, 0.42, 0.16),
-      new THREE.MeshStandardMaterial({ color: '#64748b', metalness: 0.25, roughness: 0.45 })
+      new THREE.MeshStandardMaterial({ color: '#64748b', metalness: 0.28, roughness: 0.42 })
     );
-    plcBody.position.set(0, 1.48, 0.07);
+    plcBody.position.set(plcX, 1.5, 0.07);
     plcBody.castShadow = true;
     cabinet.add(plcBody);
 
-    // Iconic Siemens dark charcoal face + turquoise SIMATIC stripe
     const face = new THREE.Mesh(
       new THREE.BoxGeometry(0.52, 0.36, 0.02),
       new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.4 })
     );
-    face.position.set(0, 1.48, 0.155);
+    face.position.set(plcX, 1.5, 0.155);
     cabinet.add(face);
 
     const stripe = new THREE.Mesh(
       new THREE.BoxGeometry(0.52, 0.045, 0.024),
-      new THREE.MeshStandardMaterial({ color: '#00a19c', roughness: 0.35, metalness: 0.2 })
+      new THREE.MeshStandardMaterial({ color: '#00a19c', roughness: 0.32, metalness: 0.25 })
     );
-    stripe.position.set(0, 1.62, 0.158);
+    stripe.position.set(plcX, 1.64, 0.158);
     cabinet.add(stripe);
 
-    // CPU Status LEDs: RUN/STOP + ERROR
     this.plcRunLedMat = new THREE.MeshStandardMaterial({
       color: '#f59e0b',
       emissive: '#f59e0b',
-      emissiveIntensity: 1.4
+      emissiveIntensity: 2.2
     });
     const runLed = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.022, 0.02), this.plcRunLedMat);
-    runLed.position.set(-0.2, 1.56, 0.165);
+    runLed.position.set(plcX - 0.2, 1.58, 0.165);
     cabinet.add(runLed);
 
     this.plcErrLedMat = new THREE.MeshStandardMaterial({
@@ -672,10 +748,9 @@ export class FactoryScene {
       emissiveIntensity: 0
     });
     const errLed = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.022, 0.02), this.plcErrLedMat);
-    errLed.position.set(-0.15, 1.56, 0.165);
+    errLed.position.set(plcX - 0.15, 1.58, 0.165);
     cabinet.add(errLed);
 
-    // 6 Input LEDs (I0.0..I0.5) top row
     this.plcInputLedMats = [];
     for (let i = 0; i < 6; i++) {
       const mat = new THREE.MeshStandardMaterial({
@@ -685,11 +760,10 @@ export class FactoryScene {
       });
       this.plcInputLedMats.push(mat);
       const led = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.018, 0.018), mat);
-      led.position.set(-0.12 + i * 0.052, 1.51, 0.165);
+      led.position.set(plcX - 0.12 + i * 0.052, 1.53, 0.165);
       cabinet.add(led);
     }
 
-    // 5 Output LEDs (Q0.0..Q0.4) bottom row
     this.plcOutputLedMats = [];
     for (let i = 0; i < 5; i++) {
       const mat = new THREE.MeshStandardMaterial({
@@ -699,18 +773,154 @@ export class FactoryScene {
       });
       this.plcOutputLedMats.push(mat);
       const led = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.018, 0.018), mat);
-      led.position.set(-0.12 + i * 0.052, 1.38, 0.165);
+      led.position.set(plcX - 0.12 + i * 0.052, 1.4, 0.165);
       cabinet.add(led);
     }
 
+    // 2. 3D SINAMICS G120 Frequency Inverter (right side of DIN rail) with LIVE Hz OLED!
+    const vfdX = 0.26;
+    const vfdBody = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.48, 0.18),
+      new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.4, roughness: 0.42 })
+    );
+    vfdBody.position.set(vfdX, 1.5, 0.08);
+    vfdBody.castShadow = true;
+    cabinet.add(vfdBody);
+
+    this.vfdCanvas = document.createElement('canvas');
+    this.vfdCanvas.width = 256;
+    this.vfdCanvas.height = 160;
+    this.vfdTex = new THREE.CanvasTexture(this.vfdCanvas);
+    this.vfdTex.colorSpace = THREE.SRGBColorSpace;
+    this.drawVfdScreen(0, false);
+
+    const vfdScreen = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.24, 0.15),
+      new THREE.MeshStandardMaterial({
+        map: this.vfdTex,
+        emissiveMap: this.vfdTex,
+        emissive: '#ffffff',
+        emissiveIntensity: 1.35,
+        roughness: 0.2
+      })
+    );
+    vfdScreen.position.set(vfdX, 1.58, 0.175);
+    cabinet.add(vfdScreen);
+
+    // 3. Angled 3D KTP700 HMI Panel mounted on top-right of the cabinet pedestal
+    const hmiGroup = new THREE.Group();
+    hmiGroup.position.set(0.0, 1.08, 0.34);
+    hmiGroup.rotation.x = -0.52;
+
+    const hmiBezel = new THREE.Mesh(
+      new THREE.BoxGeometry(0.68, 0.44, 0.05),
+      new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.45, roughness: 0.35 })
+    );
+    hmiBezel.castShadow = true;
+    hmiGroup.add(hmiBezel);
+
+    this.hmi3dCanvas = document.createElement('canvas');
+    this.hmi3dCanvas.width = 512;
+    this.hmi3dCanvas.height = 320;
+    this.hmi3dTex = new THREE.CanvasTexture(this.hmi3dCanvas);
+    this.hmi3dTex.colorSpace = THREE.SRGBColorSpace;
+    this.drawHmi3dScreen('STOP', false, false, 0, 0);
+
+    const hmiPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.6, 0.36),
+      new THREE.MeshStandardMaterial({
+        map: this.hmi3dTex,
+        emissiveMap: this.hmi3dTex,
+        emissive: '#ffffff',
+        emissiveIntensity: 0.95,
+        roughness: 0.15
+      })
+    );
+    hmiPlane.position.set(0, 0, 0.028);
+    hmiGroup.add(hmiPlane);
+    cabinet.add(hmiGroup);
+
     this.scene.add(cabinet);
+  }
+
+  private drawVfdScreen(hz: number, running: boolean): void {
+    const key = `${hz.toFixed(1)}-${running}`;
+    if (key === this.lastVfdText) return;
+    this.lastVfdText = key;
+
+    const ctx = this.vfdCanvas.getContext('2d')!;
+    ctx.fillStyle = '#07131a';
+    ctx.fillRect(0, 0, 256, 160);
+    ctx.strokeStyle = '#00a19c';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, 248, 152);
+
+    ctx.fillStyle = '#00a19c';
+    ctx.font = 'bold 20px monospace';
+    ctx.fillText('SINAMICS G120', 18, 32);
+
+    ctx.fillStyle = running ? '#22c55e' : '#f59e0b';
+    ctx.font = 'bold 54px monospace';
+    ctx.fillText(`${hz.toFixed(1)}Hz`, 18, 102);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 20px monospace';
+    ctx.fillText(running ? 'RUN // 2.4 A' : 'RDY // 0.0 A', 18, 140);
+    this.vfdTex.needsUpdate = true;
+  }
+
+  private drawHmi3dScreen(
+    mode: PlcMode,
+    motorOn: boolean,
+    faultOn: boolean,
+    speedPct: number,
+    delivered: number
+  ): void {
+    const ctx = this.hmi3dCanvas.getContext('2d')!;
+    ctx.fillStyle = '#090f1d';
+    ctx.fillRect(0, 0, 512, 320);
+
+    // Header
+    ctx.fillStyle = '#00a19c';
+    ctx.fillRect(0, 0, 512, 46);
+    ctx.fillStyle = '#042f2e';
+    ctx.font = 'bold 24px sans-serif';
+    ctx.fillText('SIMATIC KTP700 // LIVE', 16, 32);
+
+    // Status pills
+    ctx.fillStyle = mode === 'RUN' ? '#16a34a' : '#d97706';
+    ctx.fillRect(20, 68, 140, 54);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 26px monospace';
+    ctx.fillText(`PLC: ${mode}`, 32, 104);
+
+    ctx.fillStyle = faultOn ? '#dc2626' : motorOn ? '#0ea5e9' : '#1e293b';
+    ctx.fillRect(180, 68, 312, 54);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(faultOn ? 'FAULT ACTIVE' : motorOn ? 'CONVEYOR RUN' : 'STANDBY', 200, 104);
+
+    // Speed bar
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 22px monospace';
+    ctx.fillText(`BELT SPEED: ${speedPct}%`, 20, 166);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(20, 180, 472, 30);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(20, 180, (472 * Math.min(100, speedPct)) / 100, 30);
+
+    // Counter
+    ctx.fillStyle = '#fde68a';
+    ctx.font = 'bold 34px monospace';
+    ctx.fillText(`DELIVERED: ${delivered}`, 20, 276);
+
+    this.hmi3dTex.needsUpdate = true;
   }
 
   private buildBins(): void {
     const binMat = new THREE.MeshStandardMaterial({
       color: '#1e293b',
-      metalness: 0.45,
-      roughness: 0.5
+      metalness: 0.48,
+      roughness: 0.46
     });
     const rejectBinMat = new THREE.MeshStandardMaterial({
       color: '#451a1f',
@@ -718,7 +928,6 @@ export class FactoryScene {
       roughness: 0.5
     });
 
-    // Exit delivery bin (good boxes) at x = 5.05
     const exitBin = new THREE.Group();
     exitBin.position.set(5.05, 0, 0);
     const floor = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 1.5), binMat);
@@ -728,8 +937,8 @@ export class FactoryScene {
 
     const wallMat = new THREE.MeshStandardMaterial({
       color: '#0f766e',
-      metalness: 0.4,
-      roughness: 0.45
+      metalness: 0.42,
+      roughness: 0.42
     });
     const w1 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.65, 0.06), wallMat);
     w1.position.set(0, 0.34, 0.72);
@@ -742,10 +951,9 @@ export class FactoryScene {
     exitBin.add(w3);
     this.scene.add(exitBin);
 
-    // Side reject chute & bin at x = 0.05, z = 1.65
     const chute = new THREE.Mesh(
       new THREE.BoxGeometry(0.95, 0.06, 1.15),
-      new THREE.MeshStandardMaterial({ color: '#64748b', metalness: 0.75, roughness: 0.25 })
+      new THREE.MeshStandardMaterial({ color: '#64748b', metalness: 0.78, roughness: 0.22 })
     );
     chute.position.set(0.05, 0.78, 1.15);
     chute.rotation.x = 0.32;
@@ -772,10 +980,7 @@ export class FactoryScene {
   }
 
   private spawnBox(): void {
-    // Don't spawn if entrance zone is occupied
-    const blocked = this.boxes.some(
-      (b) => b.state === 'on_belt' && b.mesh.position.x < -2.6
-    );
+    const blocked = this.boxes.some((b) => b.state === 'on_belt' && b.mesh.position.x < -2.6);
     if (blocked) return;
 
     const isReject = this.sceneConfig.spawnRejects && Math.random() < this.sceneConfig.rejectRatio;
@@ -808,9 +1013,6 @@ export class FactoryScene {
     });
   }
 
-  /**
-   * Advances 3D physics, updates sensor detections, updates LEDs/stack lights, and renders a frame.
-   */
   public update(
     dtSec: number,
     plcMode: PlcMode,
@@ -825,22 +1027,35 @@ export class FactoryScene {
   ): PhysicalInputs {
     const dt = Math.min(dtSec, 0.05);
 
-    // 1. Target conveyor belt speed
     let targetSpeed = 0;
     if (outputs.conveyorMotor) {
-      if (this.sceneConfig.useAnalogSpeed) {
+      if (this.sceneConfig.useAnalogSpeed || outputs.vfdSpeedAnalog > 0) {
         const ratio = Math.max(0, Math.min(1, outputs.vfdSpeedAnalog / 27648));
         targetSpeed = ratio * 2.1;
       } else {
         targetSpeed = 1.45;
       }
     }
-    // Smooth motor acceleration/deceleration inertia
     this.currentBeltSpeed += (targetSpeed - this.currentBeltSpeed) * Math.min(1, dt * 6.5);
     const speedPct = Math.round((this.currentBeltSpeed / 2.1) * 100);
     this.metrics.currentBeltSpeedPct = speedPct;
 
-    // Scroll belt texture & spin rollers
+    // Update live 3D SINAMICS G120 Hz screen & 3D KTP700 HMI panel
+    const hz = (this.currentBeltSpeed / 2.1) * 50.0;
+    this.drawVfdScreen(hz, this.currentBeltSpeed > 0.05);
+
+    this.hmi3dRedrawAccum += dt;
+    if (this.hmi3dRedrawAccum >= 0.25) {
+      this.hmi3dRedrawAccum = 0;
+      this.drawHmi3dScreen(
+        plcMode,
+        outputs.conveyorMotor,
+        outputs.lampFault,
+        speedPct,
+        this.metrics.goodBoxesDelivered
+      );
+    }
+
     if (this.currentBeltSpeed > 0.005) {
       this.beltMap.offset.y -= this.currentBeltSpeed * dt * 0.58;
       this.beltBump.offset.y = this.beltMap.offset.y;
@@ -849,13 +1064,9 @@ export class FactoryScene {
       }
     }
 
-    // Track Mission 1 / 4 / 5 behavioral metrics
     if (outputs.conveyorMotor) {
       this.hadConveyorRunning = true;
-      if (!panelInputs.startBtn && this.prevStartBtn) {
-        this.metrics.conveyorRanAfterStartRelease = true;
-      }
-      if (!panelInputs.startBtn && this.hadConveyorRunning) {
+      if (!panelInputs.startBtn && (this.prevStartBtn || this.hadConveyorRunning)) {
         this.metrics.conveyorRanAfterStartRelease = true;
       }
     } else if (this.hadConveyorRunning && (panelInputs.stopBtn || !panelInputs.eStopNc)) {
@@ -877,12 +1088,10 @@ export class FactoryScene {
       this.metrics.jamFaultTriggeredAndReset = true;
     }
 
-    // 2. Pneumatic pusher rod motion
     const targetPush = outputs.pusherExtend ? 1 : 0;
     this.pusherExtension += (targetPush - this.pusherExtension) * Math.min(1, dt * 16);
     this.pusherRodGroup.position.z = -0.72 + this.pusherExtension * 1.18;
 
-    // 3. Spawn boxes while conveyor is running
     if (this.currentBeltSpeed > 0.15) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
@@ -891,7 +1100,6 @@ export class FactoryScene {
       }
     }
 
-    // 4. Update boxes physics & sensor checks
     let photoTriggered = this.jamSimulated;
     let heightTriggered = false;
 
@@ -900,23 +1108,16 @@ export class FactoryScene {
       const pos = b.mesh.position;
 
       if (b.state === 'on_belt') {
-        // If jam is simulated and box is at exit sensor, hold it there!
         const heldByJam = this.jamSimulated && Math.abs(pos.x - 2.6) < 0.35;
-        if (!heldByJam) {
-          pos.x += this.currentBeltSpeed * dt;
-        }
+        if (!heldByJam) pos.x += this.currentBeltSpeed * dt;
 
-        // Check height sensor at x = -0.35 (only tall boxes reach y >= 1.62)
         if (Math.abs(pos.x - -0.35) < b.width * 0.55 && pos.y + b.height / 2 >= 1.62) {
           heightTriggered = true;
         }
-
-        // Check exit photoelectric sensor at x = 2.6
         if (Math.abs(pos.x - 2.6) < b.width * 0.55) {
           photoTriggered = true;
         }
 
-        // Check pneumatic pusher collision at x ≈ 0.05
         const pusherFrontZ = this.pusherRodGroup.position.z + 0.09;
         if (
           this.pusherExtension > 0.28 &&
@@ -930,15 +1131,11 @@ export class FactoryScene {
           b.rotVx = 2.6;
           if (!b.counted) {
             b.counted = true;
-            if (b.isReject) {
-              this.metrics.rejectBoxesSorted += 1;
-            } else {
-              this.metrics.goodBoxesWronglyPushed += 1;
-            }
+            if (b.isReject) this.metrics.rejectBoxesSorted += 1;
+            else this.metrics.goodBoxesWronglyPushed += 1;
           }
         }
 
-        // Reached end of conveyor belt -> drop into exit bin
         if (pos.x > 4.25) {
           b.state = 'falling_exit';
           b.vx = Math.max(0.85, this.currentBeltSpeed);
@@ -946,11 +1143,8 @@ export class FactoryScene {
           b.rotVz = -2.2;
           if (!b.counted) {
             b.counted = true;
-            if (b.isReject) {
-              this.metrics.rejectBoxesMissed += 1;
-            } else {
-              this.metrics.goodBoxesDelivered += 1;
-            }
+            if (b.isReject) this.metrics.rejectBoxesMissed += 1;
+            else this.metrics.goodBoxesDelivered += 1;
           }
         }
       } else if (b.state === 'pushed' || b.state === 'falling_exit') {
@@ -982,44 +1176,41 @@ export class FactoryScene {
       }
     }
 
-    // 5. Update sensor visual beams & LEDs
     this.exitLaserMesh.scale.y = photoTriggered ? 0.45 : 1.0;
     this.exitLaserMesh.position.z = photoTriggered ? -0.36 : 0;
-    this.exitLedMat.emissiveIntensity = photoTriggered ? 2.6 : 0.2;
+    this.exitLedMat.emissiveIntensity = photoTriggered ? 3.2 : 0.2;
 
     this.heightLaserMesh.scale.y = heightTriggered ? 0.42 : 1.0;
     this.heightLaserMesh.position.z = heightTriggered ? -0.38 : 0;
-    this.heightLedMat.emissiveIntensity = heightTriggered ? 2.6 : 0.2;
+    this.heightLedMat.emissiveIntensity = heightTriggered ? 3.2 : 0.2;
 
-    // 6. Update Stack Light Tower
-    this.stackGreenMat.emissiveIntensity = outputs.lampRun ? 2.4 : 0.06;
-    this.stackAmberMat.emissiveIntensity = outputs.lampReady ? 2.4 : 0.06;
-    this.stackRedMat.emissiveIntensity = outputs.lampFault ? 2.8 : 0.06;
+    this.stackGreenMat.emissiveIntensity = outputs.lampRun ? 3.0 : 0.06;
+    this.stackAmberMat.emissiveIntensity = outputs.lampReady ? 3.0 : 0.06;
+    this.stackRedMat.emissiveIntensity = outputs.lampFault ? 3.4 : 0.06;
 
     if (outputs.lampFault) {
       this.stackLight.color.set('#ef4444');
-      this.stackLight.intensity = 2.2;
+      this.stackLight.intensity = 2.4;
     } else if (outputs.lampReady) {
       this.stackLight.color.set('#f59e0b');
-      this.stackLight.intensity = 1.6;
+      this.stackLight.intensity = 1.8;
     } else if (outputs.lampRun) {
       this.stackLight.color.set('#22c55e');
-      this.stackLight.intensity = 1.5;
+      this.stackLight.intensity = 1.6;
     } else {
       this.stackLight.intensity = 0;
     }
 
-    // 7. Update 3D Siemens S7-1200 CPU LEDs
     if (plcMode === 'RUN') {
       this.plcRunLedMat.color.set('#22c55e');
       this.plcRunLedMat.emissive.set('#22c55e');
-      this.plcRunLedMat.emissiveIntensity = 2.2;
+      this.plcRunLedMat.emissiveIntensity = 2.8;
     } else {
       this.plcRunLedMat.color.set('#f59e0b');
       this.plcRunLedMat.emissive.set('#f59e0b');
-      this.plcRunLedMat.emissiveIntensity = 1.6;
+      this.plcRunLedMat.emissiveIntensity = 2.0;
     }
-    this.plcErrLedMat.emissiveIntensity = outputs.lampFault ? 2.5 : 0;
+    this.plcErrLedMat.emissiveIntensity = outputs.lampFault ? 3.0 : 0;
 
     const inBits = [
       panelInputs.startBtn,
@@ -1031,7 +1222,7 @@ export class FactoryScene {
     ];
     inBits.forEach((v, idx) => {
       if (this.plcInputLedMats[idx]) {
-        this.plcInputLedMats[idx].emissiveIntensity = v ? 2.4 : 0;
+        this.plcInputLedMats[idx].emissiveIntensity = v ? 2.8 : 0;
       }
     });
 
@@ -1044,11 +1235,10 @@ export class FactoryScene {
     ];
     outBits.forEach((v, idx) => {
       if (this.plcOutputLedMats[idx]) {
-        this.plcOutputLedMats[idx].emissiveIntensity = v ? 2.4 : 0;
+        this.plcOutputLedMats[idx].emissiveIntensity = v ? 2.8 : 0;
       }
     });
 
-    // 8. Smooth camera preset interpolation
     if (this.camTargetPos && this.camTargetLook) {
       this.camera.position.lerp(this.camTargetPos, Math.min(1, dt * 6));
       this.controls.target.lerp(this.camTargetLook, Math.min(1, dt * 6));
@@ -1059,7 +1249,11 @@ export class FactoryScene {
     }
 
     this.controls.update();
-    this.renderer.render(this.scene, this.camera);
+    if (this.ultraGraphics) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     return {
       startBtn: panelInputs.startBtn,
@@ -1079,11 +1273,14 @@ export class FactoryScene {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.composer.setSize(w, h);
+    this.bloomPass.resolution.set(w, h);
   }
 
   public dispose(): void {
     this.resizeObserver.disconnect();
     this.controls.dispose();
+    this.composer.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
