@@ -13,8 +13,9 @@ import {
 } from './types';
 
 /**
- * Siemens S7-1200 CPU 1214C Scan Cycle Engine (v2.0).
- * Supports LAD/FBD networks in OB1 + compiled SCL block (FC_SCL) in the same scan cycle.
+ * Siemens S7-1200 CPU 1214C Scan Cycle Engine (v3.0).
+ * Supports LAD/FBD networks in OB1 + compiled SCL block (FC_SCL),
+ * plus Dual Conveyor (Q0.0/Q0.5) & Robot Palletizer (Q0.6, I0.6, I0.7).
  */
 export class S71200Engine {
   public readonly memory = new PlcMemory();
@@ -30,6 +31,7 @@ export class S71200Engine {
   };
 
   private compiledScl: SclStmt[] = [];
+  private pidIntegrals = new Map<string, number>();
 
   public loadProgram(program: PlcProgram): void {
     this.program = program;
@@ -67,6 +69,7 @@ export class S71200Engine {
     this.memory.setTags(this.program.tags);
     this.diagnostics.scanCount = 0;
     this.diagnostics.uptimeMs = 0;
+    this.pidIntegrals.clear();
     this.monitor = {};
   }
 
@@ -80,7 +83,10 @@ export class S71200Engine {
     this.memory.writeBoolRaw('I0.3', inputs.photoSensor);
     this.memory.writeBoolRaw('I0.4', inputs.heightSensor);
     this.memory.writeBoolRaw('I0.5', inputs.resetBtn);
+    this.memory.writeBoolRaw('I0.6', inputs.robotPickupSensor);
+    this.memory.writeBoolRaw('I0.7', inputs.robotBusy);
     this.memory.writeNumberRaw('IW64', Math.max(0, Math.min(27648, Math.round(inputs.speedPotAnalog))));
+    this.memory.writeNumberRaw('IW66', Math.max(0, Math.min(27648, Math.round(inputs.tankLevelAnalog))));
 
     this.memory.applyForces();
 
@@ -88,16 +94,14 @@ export class S71200Engine {
       this.diagnostics.uptimeMs += dtMs;
       this.diagnostics.scanCount += 1;
 
-      const ob1 = this.program.blocks.find((b) => b.kind === 'OB') ?? this.program.blocks[0];
-      if (ob1) {
-        const nextMonitor: Record<string, NetworkMonitorInfo> = {};
-        for (const net of ob1.networks) {
+      const nextMonitor: Record<string, NetworkMonitorInfo> = {};
+      for (const blk of this.program.blocks) {
+        for (const net of blk.networks) {
           nextMonitor[net.id] = this.evaluateNetwork(net, dtMs);
         }
-        this.monitor = nextMonitor;
       }
+      this.monitor = nextMonitor;
 
-      // Execute SCL block (FC_SCL) if enabled and compiled cleanly
       if (this.program.sclEnabled && this.compiledScl.length > 0) {
         executeScl(this.compiledScl, this.memory, dtMs);
       }
@@ -117,7 +121,11 @@ export class S71200Engine {
       pusherExtend: this.memory.readBool('Q0.2'),
       lampReady: this.memory.readBool('Q0.3'),
       lampFault: this.memory.readBool('Q0.4'),
-      vfdSpeedAnalog: Math.max(0, Math.min(27648, this.memory.readNumber('QW64')))
+      conveyor2Motor: this.memory.readBool('Q0.5'),
+      robotStartCycle: this.memory.readBool('Q0.6'),
+      drainPump: this.memory.readBool('Q0.7'),
+      vfdSpeedAnalog: Math.max(0, Math.min(27648, this.memory.readNumber('QW64'))),
+      inletValveAnalog: Math.max(0, Math.min(27648, this.memory.readNumber('QW66')))
     };
   }
 
@@ -350,6 +358,32 @@ export class S71200Engine {
         if (rloIn && node.outOperand) this.memory.writeNumber(node.outOperand, scaled);
         rloOut = rloIn;
         valueText = `${Math.round(scaled)}`;
+        break;
+      }
+      case 'PID_COMPACT': {
+        // Real PI Controller with anti-windup: operand = Setpoint (0..100%), operand2 = Process Value tag (IW66), outOperand = Output (QW66)
+        const sp = this.memory.readNumber(node.operand);
+        const pvRaw = this.memory.readNumber(node.operand2 ?? 'IW66');
+        const pvPct = (pvRaw / 27648) * 100;
+        const kp = node.minVal ?? 3.2;
+        const ki = node.maxVal ?? 0.45;
+        const key = node.instanceDb ?? node.id;
+        let integral = this.pidIntegrals.get(key) ?? 0;
+        let outPct = 0;
+        if (rloIn) {
+          const err = sp - pvPct;
+          integral = Math.max(-40, Math.min(100, integral + err * ki * (dtMs / 1000)));
+          this.pidIntegrals.set(key, integral);
+          outPct = Math.max(0, Math.min(100, kp * err + integral));
+          if (node.outOperand) {
+            this.memory.writeNumber(node.outOperand, Math.round((outPct / 100) * 27648));
+          }
+        } else {
+          this.pidIntegrals.set(key, 0);
+          if (node.outOperand) this.memory.writeNumber(node.outOperand, 0);
+        }
+        rloOut = rloIn;
+        valueText = `PV=${pvPct.toFixed(0)}% → ${outPct.toFixed(0)}%`;
         break;
       }
     }

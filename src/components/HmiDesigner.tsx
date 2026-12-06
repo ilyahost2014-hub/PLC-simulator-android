@@ -664,6 +664,11 @@ export const HmiDesigner: React.FC<HmiDesignerProps> = ({
             </div>
           )}
 
+          {selectedWidget.kind === 'button' && selectedWidget.tag.trim().toUpperCase().startsWith('I') && (
+            <div style={{ fontSize: 11, color: '#fde68a', background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.35)', borderRadius: 8, padding: '6px 8px', marginBottom: 8 }}>
+              В реальном S7-1200 физические входы I0.* перезаписываются датчиками каждый цикл. Для кнопок HMI используй маркеры M0.0 или DB1!
+            </div>
+          )}
           {selectedWidget.kind === 'button' && (
             <div className="field-group" style={{ marginBottom: 8 }}>
               <label className="field-label">Действие кнопки</label>

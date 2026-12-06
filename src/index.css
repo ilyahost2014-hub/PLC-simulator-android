@@ -1,10 +1,10 @@
 :root {
-  --bg-app: #0b0f17;
-  --bg-panel: #111827;
-  --bg-card: #172033;
+  --bg-app: #090d16;
+  --bg-panel: #101726;
+  --bg-card: #162033;
   --bg-elevated: #1e293b;
   --border-subtle: rgba(148, 163, 184, 0.16);
-  --border-strong: rgba(148, 163, 184, 0.32);
+  --border-strong: rgba(148, 163, 184, 0.3);
   --text-main: #f1f5f9;
   --text-muted: #94a3b8;
   --siemens: #00a19c;
@@ -47,7 +47,6 @@ select {
   width: 100%;
   height: 100%;
   padding-top: env(safe-area-inset-top);
-  padding-bottom: env(safe-area-inset-bottom);
 }
 
 /* Top bar */
@@ -66,8 +65,8 @@ select {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-weight: 700;
-  font-size: 13px;
+  font-weight: 800;
+  font-size: 13.5px;
   letter-spacing: 0.02em;
 }
 
@@ -94,13 +93,14 @@ select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 6px;
+  min-height: 36px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-main);
-  border-radius: 8px;
-  padding: 6px 10px;
-  font-size: 12px;
+  border-radius: 10px;
+  padding: 7px 12px;
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
   transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
@@ -111,14 +111,14 @@ select {
 }
 
 .btn-run {
-  background: rgba(34, 197, 94, 0.16);
-  border-color: rgba(34, 197, 94, 0.55);
+  background: rgba(34, 197, 94, 0.18);
+  border-color: rgba(34, 197, 94, 0.6);
   color: #86efac;
 }
 
 .btn-stop {
-  background: rgba(245, 158, 11, 0.16);
-  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.6);
   color: #fde68a;
 }
 
@@ -129,24 +129,25 @@ select {
 }
 
 .btn-primary {
-  background: rgba(0, 161, 156, 0.22);
-  border-color: rgba(0, 161, 156, 0.65);
+  background: rgba(0, 161, 156, 0.24);
+  border-color: rgba(0, 161, 156, 0.68);
   color: #5eead4;
 }
 
 .btn-icon {
-  padding: 6px;
+  min-width: 36px;
+  padding: 7px;
 }
 
 /* 3D Viewport Area */
 .viewport-section {
   position: relative;
   width: 100%;
-  height: 44%;
-  min-height: 220px;
-  background: #0c111b;
+  height: 41%;
+  min-height: 210px;
+  background: #0a0f1a;
   flex-shrink: 0;
-  transition: height 0.2s ease;
+  transition: height 0.22s ease;
 }
 
 .viewport-section.expanded {
@@ -165,8 +166,8 @@ select {
   left: 8px;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  pointer-events: auto;
+  gap: 5px;
+  max-width: 68%;
 }
 
 .hud-top-right {
@@ -174,15 +175,15 @@ select {
   top: 8px;
   right: 8px;
   display: flex;
-  gap: 4px;
+  gap: 5px;
 }
 
 .hud-pill {
-  background: rgba(11, 15, 23, 0.78);
-  backdrop-filter: blur(8px);
+  background: rgba(10, 15, 26, 0.8);
+  backdrop-filter: blur(10px);
   border: 1px solid var(--border-subtle);
   border-radius: 999px;
-  padding: 4px 9px;
+  padding: 5px 10px;
   font-size: 11px;
   font-weight: 600;
   color: var(--text-main);
@@ -191,10 +192,11 @@ select {
 
 .hud-pill.active {
   border-color: var(--siemens);
+  background: rgba(0, 161, 156, 0.24);
   color: #5eead4;
 }
 
-/* Operator Panel Overlay at bottom of 3D view */
+/* Operator Panel Overlay */
 .operator-dock {
   position: absolute;
   bottom: 8px;
@@ -205,10 +207,10 @@ select {
   justify-content: space-between;
   gap: 6px;
   padding: 6px 8px;
-  background: rgba(11, 15, 23, 0.84);
-  backdrop-filter: blur(10px);
+  background: rgba(10, 15, 26, 0.86);
+  backdrop-filter: blur(12px);
   border: 1px solid var(--border-subtle);
-  border-radius: 12px;
+  border-radius: 14px;
   overflow-x: auto;
 }
 
@@ -216,12 +218,13 @@ select {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 7px 11px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  font-size: 11px;
+  min-height: 36px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 11.5px;
   font-weight: 700;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   white-space: nowrap;
   cursor: pointer;
   touch-action: manipulation;
@@ -232,9 +235,8 @@ select {
   color: #fff;
 }
 
-.op-start:active,
-.op-start.pressed {
-  box-shadow: 0 0 12px #22c55e;
+.op-start:active {
+  box-shadow: 0 0 14px #22c55e;
   transform: scale(0.95);
 }
 
@@ -271,7 +273,7 @@ select {
   color: #0b0f17;
 }
 
-/* Workspace Tabs */
+/* Main Content Area */
 .workspace-section {
   flex: 1;
   display: flex;
@@ -281,42 +283,43 @@ select {
   border-top: 1px solid var(--border-strong);
 }
 
-.tab-bar {
-  display: flex;
-  align-items: center;
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--border-subtle);
-  padding: 0 8px;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.tab-btn {
-  flex: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 10px 8px;
-  background: transparent;
-  border: none;
-  border-bottom: 2px solid transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.tab-btn.active {
-  color: #5eead4;
-  border-bottom-color: var(--siemens);
-}
-
 .workspace-body {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 10px;
+  padding: 12px;
+}
+
+/* Native Mobile Bottom Navigation Bar (Thumb-Friendly!) */
+.bottom-nav {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border-strong);
+  padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
+  flex-shrink: 0;
+}
+
+.nav-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 7px 2px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.nav-item.active {
+  color: #5eead4;
+  background: rgba(0, 161, 156, 0.16);
 }
 
 /* LAD / FBD Network Cards */
@@ -332,16 +335,16 @@ select {
   display: inline-flex;
   background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  padding: 2px;
+  border-radius: 10px;
+  padding: 3px;
 }
 
 .lang-opt {
   border: none;
   background: transparent;
   color: var(--text-muted);
-  padding: 5px 12px;
-  border-radius: 6px;
+  padding: 6px 14px;
+  border-radius: 7px;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
@@ -355,7 +358,7 @@ select {
 .net-card {
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
-  border-radius: 12px;
+  border-radius: 14px;
   margin-bottom: 12px;
   overflow: hidden;
 }
@@ -364,19 +367,18 @@ select {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 10px;
-  background: rgba(15, 23, 42, 0.7);
+  padding: 9px 12px;
+  background: rgba(15, 23, 42, 0.72);
   border-bottom: 1px solid var(--border-subtle);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
 .net-canvas {
-  padding: 12px 10px;
+  padding: 14px 10px;
   overflow-x: auto;
 }
 
-/* Ladder Styling */
 .lad-row {
   display: flex;
   align-items: center;
@@ -386,7 +388,7 @@ select {
 .lad-rail {
   width: 4px;
   align-self: stretch;
-  min-height: 44px;
+  min-height: 46px;
   background: var(--power-on);
   border-radius: 2px;
   flex-shrink: 0;
@@ -395,10 +397,9 @@ select {
 .lad-branches {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 4px 0;
+  gap: 10px;
+  padding: 4px 8px 4px 0;
   border-right: 2px solid var(--power-off);
-  padding-right: 8px;
 }
 
 .lad-branches.hot {
@@ -427,24 +428,23 @@ select {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-width: 68px;
-  padding: 5px 8px;
+  min-width: 74px;
+  padding: 7px 9px;
   background: var(--bg-elevated);
   border: 1.5px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: 10px;
   cursor: pointer;
-  transition: border-color 0.12s, box-shadow 0.12s;
 }
 
 .lad-node.hot {
   border-color: var(--power-on);
-  background: rgba(34, 197, 94, 0.12);
+  background: rgba(34, 197, 94, 0.14);
   box-shadow: 0 0 10px rgba(34, 197, 94, 0.28);
 }
 
 .lad-node-sym {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 800;
   color: #e2e8f0;
 }
@@ -454,7 +454,7 @@ select {
 }
 
 .lad-node-op {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
   color: var(--accent);
   margin-top: 2px;
@@ -462,7 +462,7 @@ select {
 
 .lad-node-val {
   font-family: ui-monospace, monospace;
-  font-size: 9px;
+  font-size: 9.5px;
   color: #fde68a;
   margin-top: 2px;
 }
@@ -470,7 +470,7 @@ select {
 .lad-outputs {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   padding-left: 8px;
   border-left: 2px solid var(--power-off);
 }
@@ -483,18 +483,17 @@ select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
   border: 1px dashed var(--border-strong);
   background: transparent;
   color: var(--text-muted);
-  font-size: 14px;
+  font-size: 16px;
   cursor: pointer;
   margin: 0 4px;
 }
 
-/* FBD Block Styling */
 .fbd-flow {
   display: flex;
   align-items: center;
@@ -505,8 +504,8 @@ select {
 .fbd-box {
   background: #0f172a;
   border: 1.5px solid var(--border-strong);
-  border-radius: 8px;
-  min-width: 96px;
+  border-radius: 10px;
+  min-width: 100px;
   overflow: hidden;
   cursor: pointer;
 }
@@ -518,7 +517,7 @@ select {
 
 .fbd-box-head {
   background: rgba(56, 189, 248, 0.14);
-  padding: 4px 8px;
+  padding: 5px 8px;
   font-size: 11px;
   font-weight: 800;
   text-align: center;
@@ -532,7 +531,7 @@ select {
 }
 
 .fbd-box-body {
-  padding: 6px 8px;
+  padding: 7px 9px;
   font-size: 11px;
   font-family: ui-monospace, monospace;
   display: flex;
@@ -540,17 +539,16 @@ select {
   gap: 3px;
 }
 
-/* Watch Table & Mission Cards */
 .watch-row {
   display: grid;
-  grid-template-columns: 64px 1fr 78px 66px;
+  grid-template-columns: 68px 1fr 80px 66px;
   align-items: center;
   gap: 6px;
-  padding: 8px 10px;
+  padding: 9px 10px;
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  margin-bottom: 6px;
+  border-radius: 10px;
+  margin-bottom: 7px;
   font-size: 12px;
 }
 
@@ -558,7 +556,7 @@ select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 3px 8px;
+  padding: 4px 8px;
   border-radius: 999px;
   font-family: ui-monospace, monospace;
   font-size: 11px;
@@ -577,8 +575,8 @@ select {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(2, 6, 23, 0.78);
-  backdrop-filter: blur(4px);
+  background: rgba(2, 6, 23, 0.8);
+  backdrop-filter: blur(6px);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -592,8 +590,8 @@ select {
   overflow-y: auto;
   background: var(--bg-panel);
   border-top: 1px solid var(--border-strong);
-  border-radius: 16px 16px 0 0;
-  padding: 16px;
+  border-radius: 18px 18px 0 0;
+  padding: 18px 16px calc(18px + env(safe-area-inset-bottom));
 }
 
 .field-group {
@@ -602,19 +600,71 @@ select {
 
 .field-label {
   display: block;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--text-muted);
-  margin-bottom: 4px;
+  margin-bottom: 5px;
 }
 
 .field-input,
 .field-select {
   width: 100%;
-  padding: 9px 10px;
+  min-height: 40px;
+  padding: 9px 11px;
   background: var(--bg-card);
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  font-size: 13px;
+  border-radius: 10px;
+  font-size: 13.5px;
   color: var(--text-main);
+}
+
+/* 3D Tap-to-Inspect Diagnostic Card */
+.inspect-card {
+  position: absolute;
+  top: 44px;
+  left: 8px;
+  max-width: 260px;
+  background: rgba(10, 15, 26, 0.92);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  border-radius: 12px;
+  padding: 10px 12px;
+  z-index: 20;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+
+/* Landscape Split-Screen Mode (iQOO 15 rotated horizontally = Laptop TIA + Factory I/O layout!) */
+.main-split {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+@media (orientation: landscape) and (min-width: 680px) {
+  .main-split {
+    flex-direction: row;
+  }
+  .viewport-section {
+    width: 54%;
+    height: 100% !important;
+    border-right: 1px solid var(--border-strong);
+  }
+  .viewport-section.expanded {
+    width: 78%;
+  }
+  .workspace-section {
+    width: 46%;
+    height: 100%;
+    border-top: none;
+  }
+  .bottom-nav {
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+  .nav-item {
+    flex-direction: row;
+    gap: 5px;
+    padding: 5px 6px;
+  }
 }

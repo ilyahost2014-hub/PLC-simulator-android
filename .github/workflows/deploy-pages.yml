@@ -1,8 +1,6 @@
 name: Deploy Web Preview to GitHub Pages
 
 on:
-  push:
-    branches: [ main, master ]
   workflow_dispatch:
 
 permissions:

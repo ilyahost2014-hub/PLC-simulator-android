@@ -405,8 +405,17 @@ function evalExpr(expr: SclExpr, mem: PlcMemory): number | boolean | string {
       return expr.val;
     case 'bool':
       return expr.val;
-    case 'str':
+    case 'str': {
+      // Support real TIA Portal quoted symbolic tag names like "Start_Btn" or "Conv_Motor"
+      const resolved = mem.resolveAddress(expr.val).toUpperCase();
+      if (resolved !== expr.val.toUpperCase() || /^([IQM])(\d+)\.([0-7])$/.test(resolved) || resolved.startsWith('DB') || resolved.endsWith('.Q')) {
+        if (resolved.endsWith('.Q') || /^([IQM])(\d+)\.([0-7])$/.test(resolved)) {
+          return mem.readBool(expr.val);
+        }
+        return mem.readNumber(expr.val);
+      }
       return expr.val;
+    }
     case 'var': {
       const addr = mem.resolveAddress(expr.name).toUpperCase();
       if (addr.endsWith('.Q') || /^([IQM])(\d+)\.([0-7])$/.test(addr)) {

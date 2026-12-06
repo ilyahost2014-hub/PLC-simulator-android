@@ -55,15 +55,38 @@ export const PlcEditor: React.FC<PlcEditorProps> = ({
   onChangeProgram
 }) => {
   const [lang, setLang] = useState<EditorLanguage>('LAD');
+  const [activeBlockIdx, setActiveBlockIdx] = useState<number>(0);
   const [onlineMon, setOnlineMon] = useState<boolean>(true);
   const [editTarget, setEditTarget] = useState<EditTarget>(null);
 
-  const ob1 = program.blocks[0];
+  const safeIdx = Math.min(activeBlockIdx, Math.max(0, program.blocks.length - 1));
+  const ob1 = program.blocks[safeIdx];
   if (!ob1) return null;
+
+  const addFcBlock = () => {
+    const fcNum = program.blocks.filter((b) => b.kind === 'FC').length + 1;
+    const nextBlock = {
+      id: `fc-${Date.now()}`,
+      name: `FC${fcNum}`,
+      kind: 'FC' as const,
+      title: `Logic_FC${fcNum} [FC${fcNum}]`,
+      networks: [
+        {
+          id: `net-${Date.now()}`,
+          title: `Сеть 1 (FC${fcNum})`,
+          inputBranches: [[{ id: `n-${Date.now()}-1`, type: 'NO' as const, operand: 'M0.0' }]],
+          seriesNodes: [],
+          outputs: [{ id: `n-${Date.now()}-2`, type: 'COIL' as const, operand: 'Q0.1' }]
+        }
+      ]
+    };
+    onChangeProgram({ ...program, blocks: [...program.blocks, nextBlock] });
+    setActiveBlockIdx(program.blocks.length);
+  };
 
   const updateNetworks = (updater: (nets: PlcNetwork[]) => PlcNetwork[]) => {
     const nextBlocks = program.blocks.map((b, i) =>
-      i === 0 ? { ...b, networks: updater(b.networks) } : b
+      i === safeIdx ? { ...b, networks: updater(b.networks) } : b
     );
     onChangeProgram({ ...program, blocks: nextBlocks });
   };
@@ -164,6 +187,22 @@ export const PlcEditor: React.FC<PlcEditorProps> = ({
 
   return (
     <div>
+      {/* TIA Portal Project Tree Block Tabs (OB1 / FC1 / FC2...) */}
+      <div style={{ display: 'flex', gap: 5, overflowX: 'auto', paddingBottom: 8, marginBottom: 6 }}>
+        {program.blocks.map((blk, idx) => (
+          <button
+            key={blk.id}
+            type="button"
+            className={`hud-pill ${idx === safeIdx ? 'active' : ''}`}
+            onClick={() => setActiveBlockIdx(idx)}
+          >
+            {blk.name} ({blk.networks.length})
+          </button>
+        ))}
+        <button type="button" className="hud-pill" onClick={addFcBlock}>
+          + Блок FC
+        </button>
+      </div>
       <div className="editor-toolbar">
         <div className="lang-switch">
           <button

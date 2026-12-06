@@ -49,7 +49,8 @@ const INSTRUCTION_GROUPS: { label: string; items: { type: InstructionType; name:
       { type: 'ADD', name: 'ADD — Сложение' },
       { type: 'SUB', name: 'SUB — Вычитание' },
       { type: 'NORM_X', name: 'NORM_X — Нормализация 0..1' },
-      { type: 'SCALE_X', name: 'SCALE_X — Масштабирование' }
+      { type: 'SCALE_X', name: 'SCALE_X — Масштабирование' },
+      { type: 'PID_COMPACT', name: 'PID_Compact — ПИД-регулятор' }
     ]
   }
 ];
@@ -72,9 +73,9 @@ export const ElementModal: React.FC<ElementModalProps> = ({
 
   const isTimer = type === 'TON' || type === 'TOF' || type === 'TP';
   const isCounter = type === 'CTU' || type === 'CTD';
-  const isCompare = type.startsWith('CMP_');
+  const isCompare = type.startsWith('CMP_') || type === 'PID_COMPACT';
   const isMath = type === 'ADD' || type === 'SUB' || type === 'MUL' || type === 'DIV';
-  const isScale = type === 'NORM_X' || type === 'SCALE_X';
+  const isScale = type === 'NORM_X' || type === 'SCALE_X' || type === 'PID_COMPACT';
   const isMove = type === 'MOVE';
 
   const handleSubmit = (e: React.FormEvent) => {
