@@ -350,12 +350,12 @@ func _run_scl(dt_ms: float) -> void:
 
 		if up.begins_with("IF ") and up.ends_with(" THEN"):
 			var expr := line.substr(3, line.length() - 8).strip_edges()
-			var active := cond_stack.back() and _eval_scl_bool(expr)
+			var active: bool = bool(cond_stack.back()) and _eval_scl_bool(expr)
 			cond_stack.append(active)
 			continue
 		if up == "ELSE":
 			if cond_stack.size() > 1:
-				var parent_ok := cond_stack[cond_stack.size() - 2]
+				var parent_ok: bool = cond_stack[cond_stack.size() - 2]
 				cond_stack[cond_stack.size() - 1] = parent_ok and (not cond_stack.back())
 			continue
 		if up == "END_IF":
