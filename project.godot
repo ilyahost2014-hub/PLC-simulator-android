@@ -8,7 +8,7 @@ config_version=5
 config/name="S7-1200 3D Sim"
 config/description="Native 3D Siemens S7-1200 PLC Simulator (LAD/FBD/SCL/HMI)"
 run/main_scene="res://scenes/Main.tscn"
-config/features=PackedStringArray("4.3", "Mobile")
+config/features=PackedStringArray("4.3", "GL Compatibility")
 config/icon="res://icon.svg"
 
 [display]
@@ -25,7 +25,7 @@ pointing/emulate_mouse_from_touch=true
 
 [rendering]
 
-renderer/rendering_method="mobile"
-renderer/rendering_method.mobile="mobile"
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
 environment/defaults/default_clear_color=Color(0.0392157, 0.0588235, 0.101961, 1)

@@ -1,5 +1,6 @@
-class_name FactoryWorld3D
 extends Node3D
+
+const ProceduralTextures = preload("res://scripts/ProceduralTextures.gd")
 
 # Native Godot 4.3 3D Industrial Factory with real RigidBody3D physics,
 # Realistic Siemens S7-1200 CPU 1214C + SINAMICS G120 + Conveyor #1/#2 + Robot Palletizer + Process Tank
@@ -162,18 +163,17 @@ func _setup_environment_and_camera() -> void:
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
-	sun.position = Vector3(6, 10, 6)
-	sun.look_at_from_position(Vector3(6, 10, 6), Vector3.ZERO, Vector3.UP)
 	sun.light_energy = 1.65
 	sun.light_color = Color(1.0, 0.97, 0.92)
 	sun.shadow_enabled = true
 	add_child(sun)
+	sun.look_at_from_position(Vector3(6, 10, 6), Vector3.ZERO, Vector3.UP)
 
 	var rim := DirectionalLight3D.new()
-	rim.look_at_from_position(Vector3(-6, 5, -5), Vector3.ZERO, Vector3.UP)
 	rim.light_color = Color(0.25, 0.72, 1.0)
 	rim.light_energy = 0.75
 	add_child(rim)
+	rim.look_at_from_position(Vector3(-6, 5, -5), Vector3.ZERO, Vector3.UP)
 
 	camera = Camera3D.new()
 	camera.fov = 46.0
@@ -512,13 +512,25 @@ func reset_simulation() -> void:
 func set_camera_preset(preset: String) -> void:
 	match preset:
 		"overview":
-			target_yaw = 0.62; target_pitch = -0.46; target_dist = 8.4; target_look = Vector3(0.4, 1.1, 0.0)
+			target_yaw = 0.62
+			target_pitch = -0.46
+			target_dist = 8.4
+			target_look = Vector3(0.4, 1.1, 0.0)
 		"conveyor":
-			target_yaw = 0.15; target_pitch = -0.42; target_dist = 6.2; target_look = Vector3(0.2, 1.0, 0.0)
+			target_yaw = 0.15
+			target_pitch = -0.42
+			target_dist = 6.2
+			target_look = Vector3(0.2, 1.0, 0.0)
 		"plc":
-			target_yaw = 0.22; target_pitch = -0.22; target_dist = 2.6; target_look = Vector3(-2.15, 1.48, 1.95)
+			target_yaw = 0.22
+			target_pitch = -0.22
+			target_dist = 2.6
+			target_look = Vector3(-2.15, 1.48, 1.95)
 		"robot":
-			target_yaw = 0.85; target_pitch = -0.48; target_dist = 5.4; target_look = Vector3(5.6, 1.2, 0.5)
+			target_yaw = 0.85
+			target_pitch = -0.48
+			target_dist = 5.4
+			target_look = Vector3(5.6, 1.2, 0.5)
 
 func orbit_drag(delta_px: Vector2) -> void:
 	target_yaw -= delta_px.x * 0.007

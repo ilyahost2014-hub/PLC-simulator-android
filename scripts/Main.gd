@@ -1,9 +1,15 @@
 extends Control
 
+const PlcCore = preload("res://scripts/PlcCore.gd")
+const FactoryWorld3D = preload("res://scripts/FactoryWorld3D.gd")
+const Missions = preload("res://scripts/Missions.gd")
+const AcademyData = preload("res://scripts/AcademyData.gd")
+const TraceGraph = preload("res://scripts/TraceGraph.gd")
+
 # S7-1200 3D PLC Simulator — Godot 4.3 TIA Portal Studio Edition (Main.gd)
 
-var plc: PlcCore
-var world3d: FactoryWorld3D
+var plc
+var world3d
 var missions: Array = []
 var lessons: Array = []
 var active_mission_idx: int = 0
@@ -29,7 +35,7 @@ var estop_btn: Button
 var pot_box: HBoxContainer
 var pot_lbl: Label
 var tab_buttons: Dictionary = {}
-var trace_graph: TraceGraph = null
+var trace_graph = null
 var trace_buffer: Array[Dictionary] = []
 
 # TIA Inspector Popup state
@@ -142,7 +148,7 @@ func _build_ui_layout() -> void:
 	var sv := SubViewport.new()
 	sv.own_world_3d = true
 	sv.handle_input_locally = false
-	sv.msaa_3d = Viewport.MSAA_4X
+	sv.msaa_3d = Viewport.MSAA_2X
 	svc.add_child(sv)
 
 	world3d = FactoryWorld3D.new()

@@ -1,4 +1,3 @@
-class_name ProceduralTextures
 extends RefCounted
 
 # Generates crisp offline PBR ImageTextures natively in Godot 4.3 (no external assets required)
@@ -6,7 +5,7 @@ extends RefCounted
 static func create_conveyor_belt_texture() -> ImageTexture:
 	var w := 256
 	var h := 256
-	var img := Image.create(w, h, false, Image.FORMAT_RGB8)
+	var img := Image.create_empty(w, h, false, Image.FORMAT_RGB8)
 	img.fill(Color(0.10, 0.12, 0.15))
 
 	# Chevron grip ribs + side track stripes
@@ -25,7 +24,7 @@ static func create_conveyor_belt_texture() -> ImageTexture:
 
 static func create_factory_floor_texture() -> ImageTexture:
 	var sz := 256
-	var img := Image.create(sz, sz, false, Image.FORMAT_RGB8)
+	var img := Image.create_empty(sz, sz, false, Image.FORMAT_RGB8)
 	img.fill(Color(0.11, 0.14, 0.19))
 
 	for y in range(sz):
@@ -40,7 +39,7 @@ static func create_factory_floor_texture() -> ImageTexture:
 
 static func create_box_texture(is_reject: bool) -> ImageTexture:
 	var sz := 256
-	var img := Image.create(sz, sz, false, Image.FORMAT_RGB8)
+	var img := Image.create_empty(sz, sz, false, Image.FORMAT_RGB8)
 	if is_reject:
 		img.fill(Color(0.62, 0.14, 0.18))
 		for y in range(sz):
@@ -74,7 +73,7 @@ static func create_box_texture(is_reject: bool) -> ImageTexture:
 
 static func create_hazard_texture() -> ImageTexture:
 	var sz := 128
-	var img := Image.create(sz, sz, false, Image.FORMAT_RGB8)
+	var img := Image.create_empty(sz, sz, false, Image.FORMAT_RGB8)
 	for y in range(sz):
 		for x in range(sz):
 			var s := ((x + y) / 16) % 2

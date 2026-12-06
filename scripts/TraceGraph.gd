@@ -1,4 +1,3 @@
-class_name TraceGraph
 extends Control
 
 # Native 120 FPS TIA Portal Trace Oscilloscope drawn directly on Godot CanvasItem

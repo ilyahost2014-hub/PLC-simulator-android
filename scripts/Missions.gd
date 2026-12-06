@@ -1,4 +1,3 @@
-class_name Missions
 extends RefCounted
 
 static func get_all() -> Array:

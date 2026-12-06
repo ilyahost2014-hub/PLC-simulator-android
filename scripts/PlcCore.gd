@@ -1,4 +1,3 @@
-class_name PlcCore
 extends RefCounted
 
 # Siemens S7-1200 CPU 1214C Native GDScript 2.0 Engine

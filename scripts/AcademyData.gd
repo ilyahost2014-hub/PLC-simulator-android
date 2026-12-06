@@ -1,4 +1,3 @@
-class_name AcademyData
 extends RefCounted
 
 # Deep interactive PLC Academy for Siemens S7-1200 / TIA Portal (Russian)
