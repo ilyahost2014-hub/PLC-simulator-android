@@ -1,0 +1,373 @@
+import { PlcMemory } from './memory';
+import {
+  NetworkMonitorInfo,
+  NodeMonitorInfo,
+  PhysicalInputs,
+  PhysicalOutputs,
+  PlcDiagnostics,
+  PlcMode,
+  PlcNetwork,
+  PlcNode,
+  PlcProgram
+} from './types';
+
+/**
+ * Siemens S7-1200 CPU 1214C Scan Cycle Engine.
+ * Executes: Read Process Image I -> Run OB1 Networks -> Write Process Image Q.
+ */
+export class S71200Engine {
+  public readonly memory = new PlcMemory();
+  public mode: PlcMode = 'STOP';
+  public program: PlcProgram = { blocks: [], tags: [] };
+  public monitor: Record<string, NetworkMonitorInfo> = {};
+  public diagnostics: PlcDiagnostics = {
+    mode: 'STOP',
+    cycleTimeMs: 0,
+    scanCount: 0,
+    uptimeMs: 0,
+    errorFlag: false
+  };
+
+  public loadProgram(program: PlcProgram): void {
+    this.program = program;
+    this.memory.setTags(program.tags);
+  }
+
+  public setMode(mode: PlcMode): void {
+    this.mode = mode;
+    this.diagnostics.mode = mode;
+    if (mode === 'STOP') {
+      this.memory.clearOutputs();
+      this.monitor = {};
+    }
+  }
+
+  public coldReset(): void {
+    this.memory.resetAll();
+    this.memory.setTags(this.program.tags);
+    this.diagnostics.scanCount = 0;
+    this.diagnostics.uptimeMs = 0;
+    this.diagnostics.errorFlag = false;
+    this.monitor = {};
+  }
+
+  /**
+   * Executes one deterministic PLC scan cycle.
+   */
+  public step(dtMs: number, inputs: PhysicalInputs): PhysicalOutputs {
+    const t0 = performance.now();
+
+    // 1. Copy physical field inputs into Process Image I / IW
+    this.memory.writeBoolRaw('I0.0', inputs.startBtn);
+    this.memory.writeBoolRaw('I0.1', inputs.stopBtn);
+    this.memory.writeBoolRaw('I0.2', inputs.eStopNc);
+    this.memory.writeBoolRaw('I0.3', inputs.photoSensor);
+    this.memory.writeBoolRaw('I0.4', inputs.heightSensor);
+    this.memory.writeBoolRaw('I0.5', inputs.resetBtn);
+    this.memory.writeNumberRaw('IW64', Math.max(0, Math.min(27648, Math.round(inputs.speedPotAnalog))));
+
+    // Apply any user forces from Watch Table
+    this.memory.applyForces();
+
+    if (this.mode === 'RUN') {
+      this.diagnostics.uptimeMs += dtMs;
+      this.diagnostics.scanCount += 1;
+
+      const ob1 = this.program.blocks.find((b) => b.kind === 'OB') ?? this.program.blocks[0];
+      if (ob1) {
+        const nextMonitor: Record<string, NetworkMonitorInfo> = {};
+        for (const net of ob1.networks) {
+          nextMonitor[net.id] = this.evaluateNetwork(net, dtMs);
+        }
+        this.monitor = nextMonitor;
+      }
+
+      // Re-apply output forces if user forced Q tags
+      this.memory.applyForces();
+    } else {
+      // In STOP mode S7-1200 zeroes process outputs
+      this.memory.clearOutputs();
+    }
+
+    const elapsed = performance.now() - t0;
+    this.diagnostics.cycleTimeMs = Math.max(0.2, Number(elapsed.toFixed(2)));
+    this.diagnostics.mode = this.mode;
+
+    // 3. Copy Process Image Q / QW to physical field actuators
+    return {
+      conveyorMotor: this.memory.readBool('Q0.0'),
+      lampRun: this.memory.readBool('Q0.1'),
+      pusherExtend: this.memory.readBool('Q0.2'),
+      lampReady: this.memory.readBool('Q0.3'),
+      lampFault: this.memory.readBool('Q0.4'),
+      vfdSpeedAnalog: Math.max(0, Math.min(27648, this.memory.readNumber('QW64')))
+    };
+  }
+
+  private evaluateNetwork(net: PlcNetwork, dtMs: number): NetworkMonitorInfo {
+    const nodesMon: Record<string, NodeMonitorInfo> = {};
+    const branchStates: boolean[] = [];
+
+    // 1. Evaluate parallel OR branches (if no branches exist, RLO starts true)
+    let rloAfterOr = net.inputBranches.length === 0;
+    for (const branch of net.inputBranches) {
+      let branchRlo = true;
+      for (const node of branch) {
+        branchRlo = this.evalNode(node, branchRlo, dtMs, nodesMon);
+      }
+      branchStates.push(branchRlo);
+      if (branchRlo) rloAfterOr = true;
+    }
+
+    // 2. Evaluate common series nodes
+    let rlo = rloAfterOr;
+    for (const node of net.seriesNodes) {
+      rlo = this.evalNode(node, rlo, dtMs, nodesMon);
+    }
+
+    // 3. Evaluate parallel outputs driven by final RLO
+    for (const outNode of net.outputs) {
+      this.evalNode(outNode, rlo, dtMs, nodesMon);
+    }
+
+    return {
+      branchStates,
+      rloAfterOr,
+      rloFinal: rlo,
+      nodes: nodesMon
+    };
+  }
+
+  private evalNode(
+    node: PlcNode,
+    rloIn: boolean,
+    dtMs: number,
+    mon: Record<string, NodeMonitorInfo>
+  ): boolean {
+    let rloOut = rloIn;
+    let valueText: string | undefined;
+
+    switch (node.type) {
+      case 'NO': {
+        const val = this.memory.readBool(node.operand);
+        rloOut = rloIn && val;
+        valueText = val ? '1' : '0';
+        break;
+      }
+      case 'NC': {
+        const val = this.memory.readBool(node.operand);
+        rloOut = rloIn && !val;
+        valueText = val ? '1' : '0';
+        break;
+      }
+      case 'P_TRIG': {
+        const key = `${node.instanceDb ?? node.id}_P`;
+        const sig = node.operand ? rloIn && this.memory.readBool(node.operand) : rloIn;
+        const prev = this.memory.edgeMem.get(key) ?? false;
+        this.memory.edgeMem.set(key, sig);
+        rloOut = sig && !prev;
+        valueText = rloOut ? '↑' : '0';
+        break;
+      }
+      case 'N_TRIG': {
+        const key = `${node.instanceDb ?? node.id}_N`;
+        const sig = node.operand ? rloIn && this.memory.readBool(node.operand) : rloIn;
+        const prev = this.memory.edgeMem.get(key) ?? false;
+        this.memory.edgeMem.set(key, sig);
+        rloOut = !sig && prev;
+        valueText = rloOut ? '↓' : '0';
+        break;
+      }
+      case 'COIL': {
+        this.memory.writeBool(node.operand, rloIn);
+        rloOut = rloIn;
+        valueText = rloIn ? '1' : '0';
+        break;
+      }
+      case 'SET': {
+        if (rloIn) {
+          this.memory.writeBool(node.operand, true);
+        }
+        const cur = this.memory.readBool(node.operand);
+        rloOut = cur;
+        valueText = cur ? 'S=1' : '0';
+        break;
+      }
+      case 'RESET': {
+        if (rloIn) {
+          this.memory.writeBool(node.operand, false);
+        }
+        const cur = this.memory.readBool(node.operand);
+        rloOut = rloIn;
+        valueText = cur ? '1' : 'R=0';
+        break;
+      }
+      case 'TON': {
+        const pt = Math.max(0, node.preset ?? 1000);
+        const inst = this.memory.getOrCreateTimer(node.instanceDb ?? node.operand, pt);
+        if (rloIn) {
+          inst.etMs = Math.min(pt, inst.etMs + dtMs);
+          inst.q = inst.etMs >= pt;
+          inst.running = !inst.q;
+        } else {
+          inst.etMs = 0;
+          inst.q = false;
+          inst.running = false;
+        }
+        inst.inPrev = rloIn;
+        rloOut = inst.q;
+        valueText = `${(inst.etMs / 1000).toFixed(1)}s / ${(pt / 1000).toFixed(1)}s`;
+        break;
+      }
+      case 'TOF': {
+        const pt = Math.max(0, node.preset ?? 1000);
+        const inst = this.memory.getOrCreateTimer(node.instanceDb ?? node.operand, pt);
+        if (rloIn) {
+          inst.q = true;
+          inst.etMs = 0;
+          inst.running = false;
+        } else if (inst.q) {
+          inst.etMs = Math.min(pt, inst.etMs + dtMs);
+          inst.running = inst.etMs < pt;
+          if (inst.etMs >= pt) {
+            inst.q = false;
+            inst.running = false;
+          }
+        }
+        inst.inPrev = rloIn;
+        rloOut = inst.q;
+        valueText = `${(inst.etMs / 1000).toFixed(1)}s / ${(pt / 1000).toFixed(1)}s`;
+        break;
+      }
+      case 'TP': {
+        const pt = Math.max(0, node.preset ?? 1000);
+        const inst = this.memory.getOrCreateTimer(node.instanceDb ?? node.operand, pt);
+        if (rloIn && !inst.inPrev && !inst.running) {
+          inst.running = true;
+          inst.etMs = 0;
+          inst.q = true;
+        }
+        if (inst.running) {
+          inst.etMs = Math.min(pt, inst.etMs + dtMs);
+          if (inst.etMs >= pt) {
+            inst.running = false;
+            inst.q = false;
+          }
+        } else if (!rloIn) {
+          inst.etMs = 0;
+        }
+        inst.inPrev = rloIn;
+        rloOut = inst.q;
+        valueText = `${(inst.etMs / 1000).toFixed(1)}s / ${(pt / 1000).toFixed(1)}s`;
+        break;
+      }
+      case 'CTU': {
+        const pv = node.preset ?? 5;
+        const inst = this.memory.getOrCreateCounter(node.instanceDb ?? node.operand, pv);
+        const resetSig = node.operand2 ? this.memory.readBool(node.operand2) : false;
+        if (resetSig) {
+          inst.cv = 0;
+        } else if (rloIn && !inst.cuPrev) {
+          inst.cv += 1;
+        }
+        inst.cuPrev = rloIn;
+        inst.q = inst.cv >= pv;
+        rloOut = inst.q;
+        valueText = `CV=${inst.cv} / ${pv}`;
+        break;
+      }
+      case 'CTD': {
+        const pv = node.preset ?? 5;
+        const inst = this.memory.getOrCreateCounter(node.instanceDb ?? node.operand, pv);
+        const loadSig = node.operand2 ? this.memory.readBool(node.operand2) : false;
+        if (loadSig) {
+          inst.cv = pv;
+        } else if (rloIn && !inst.cdPrev) {
+          inst.cv = Math.max(0, inst.cv - 1);
+        }
+        inst.cdPrev = rloIn;
+        inst.q = inst.cv <= 0;
+        rloOut = inst.q;
+        valueText = `CV=${inst.cv}`;
+        break;
+      }
+      case 'CMP_EQ':
+      case 'CMP_NE':
+      case 'CMP_GT':
+      case 'CMP_GE':
+      case 'CMP_LT':
+      case 'CMP_LE': {
+        const a = this.memory.readNumber(node.operand);
+        const b = this.memory.readNumber(node.operand2 ?? '0');
+        let cmp = false;
+        if (node.type === 'CMP_EQ') cmp = a === b;
+        if (node.type === 'CMP_NE') cmp = a !== b;
+        if (node.type === 'CMP_GT') cmp = a > b;
+        if (node.type === 'CMP_GE') cmp = a >= b;
+        if (node.type === 'CMP_LT') cmp = a < b;
+        if (node.type === 'CMP_LE') cmp = a <= b;
+        rloOut = rloIn && cmp;
+        valueText = `${a} vs ${b}`;
+        break;
+      }
+      case 'MOVE': {
+        const val = this.memory.readNumber(node.operand);
+        if (rloIn && node.outOperand) {
+          this.memory.writeNumber(node.outOperand, val);
+        }
+        rloOut = rloIn;
+        valueText = `${Math.round(val)}`;
+        break;
+      }
+      case 'ADD':
+      case 'SUB':
+      case 'MUL':
+      case 'DIV': {
+        const a = this.memory.readNumber(node.operand);
+        const b = this.memory.readNumber(node.operand2 ?? '0');
+        let res = 0;
+        if (node.type === 'ADD') res = a + b;
+        if (node.type === 'SUB') res = a - b;
+        if (node.type === 'MUL') res = a * b;
+        if (node.type === 'DIV') res = b !== 0 ? a / b : 0;
+        if (rloIn && node.outOperand) {
+          this.memory.writeNumber(node.outOperand, res);
+        }
+        rloOut = rloIn;
+        valueText = `=${Number(res.toFixed(2))}`;
+        break;
+      }
+      case 'NORM_X': {
+        const minV = node.minVal ?? 0;
+        const maxV = node.maxVal ?? 27648;
+        const val = this.memory.readNumber(node.operand);
+        const norm = maxV !== minV ? (val - minV) / (maxV - minV) : 0;
+        if (rloIn && node.outOperand) {
+          this.memory.writeNumber(node.outOperand, norm);
+        }
+        rloOut = rloIn;
+        valueText = `${(norm * 100).toFixed(0)}%`;
+        break;
+      }
+      case 'SCALE_X': {
+        const minV = node.minVal ?? 0;
+        const maxV = node.maxVal ?? 27648;
+        const norm = this.memory.readNumber(node.operand);
+        const scaled = minV + norm * (maxV - minV);
+        if (rloIn && node.outOperand) {
+          this.memory.writeNumber(node.outOperand, scaled);
+        }
+        rloOut = rloIn;
+        valueText = `${Math.round(scaled)}`;
+        break;
+      }
+    }
+
+    mon[node.id] = {
+      energizedIn: rloIn,
+      energizedOut: rloOut,
+      valueText
+    };
+    return rloOut;
+  }
+}
