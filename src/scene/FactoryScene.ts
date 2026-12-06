@@ -1274,7 +1274,6 @@ export class FactoryScene {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
-    this.bloomPass.resolution.set(w, h);
   }
 
   public dispose(): void {

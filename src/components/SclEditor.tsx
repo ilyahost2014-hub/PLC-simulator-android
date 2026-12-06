@@ -1,6 +1,6 @@
 import React from 'react';
 import { CheckCircle2, Code2, Sparkles, XCircle } from 'lucide-react';
-import { compileScl } from '../plc/scl';
+import { compileScl, SclCompileResult } from '../plc/scl';
 
 interface SclEditorProps {
   enabled: boolean;
@@ -36,7 +36,7 @@ const SNIPPETS: { label: string; text: string }[] = [
 ];
 
 export const SclEditor: React.FC<SclEditorProps> = ({ enabled, code, onChange }) => {
-  const compileCheck = enabled && code.trim().length > 0 ? compileScl(code) : { stmts: [] };
+  const compileCheck: SclCompileResult = enabled && code.trim().length > 0 ? compileScl(code) : { stmts: [] };
 
   const insertSnippet = (text: string) => {
     const next = code.endsWith('\n') || code.length === 0 ? code + text : `${code}\n${text}`;
