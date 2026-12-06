@@ -42,12 +42,13 @@ jobs:
         run: |
           mkdir -p build
           ./godot_bin/godot --headless --path . --import || true
-          ./godot_bin/godot --headless --path . --export-debug "Android" build/s7-1200-sim-godot.apk
+          ./godot_bin/godot --headless --path . --export-debug "Android" build/s7-1200-sim-godot.apk 2>&1 | tee export.log
+          if grep -q "SCRIPT ERROR" export.log; then echo "GDScript error detected!"; exit 1; fi
           ls -lh build/s7-1200-sim-godot.apk
 
       - name: Upload Native APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: S7-1200-3D-Sim-Godot-Native-APK
+          name: S7-1200-Studio-Godot-v3-APK
           path: build/s7-1200-sim-godot.apk
           retention-days: 30

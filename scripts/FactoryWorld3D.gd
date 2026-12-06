@@ -14,6 +14,10 @@ var target_yaw: float = 0.62
 var target_pitch: float = -0.46
 var target_dist: float = 8.4
 var target_look: Vector3 = Vector3(0.4, 1.1, 0.0)
+var camera_mode: String = "walk" # "walk" (1st person) or "orbit"
+var fp_pos: Vector3 = Vector3(-1.2, 1.72, 4.3)
+var fp_yaw: float = -0.22
+var fp_pitch: float = -0.14
 
 # Scene groups
 var conveyor_root: Node3D
@@ -509,6 +513,21 @@ func reset_simulation() -> void:
 	rejects_missed = 0
 	boxes_palletized = 0
 
+func set_camera_mode(m: String) -> void:
+	camera_mode = m
+	_update_camera_transform()
+
+func move_first_person(joy: Vector2, delta: float) -> void:
+	if camera_mode != "walk" or joy.length() < 0.05:
+		return
+	var fwd := Vector3(-sin(fp_yaw), 0.0, -cos(fp_yaw))
+	var right := Vector3(cos(fp_yaw), 0.0, -sin(fp_yaw))
+	var move_dir := (right * joy.x - fwd * joy.y)
+	fp_pos += move_dir * delta * 3.8
+	fp_pos.x = clampf(fp_pos.x, -5.6, 7.6)
+	fp_pos.z = clampf(fp_pos.z, -3.9, 4.7)
+	fp_pos.y = 1.72
+
 func set_camera_preset(preset: String) -> void:
 	match preset:
 		"overview":
@@ -516,36 +535,56 @@ func set_camera_preset(preset: String) -> void:
 			target_pitch = -0.46
 			target_dist = 8.4
 			target_look = Vector3(0.4, 1.1, 0.0)
+			fp_pos = Vector3(-0.8, 1.72, 4.4)
+			fp_yaw = -0.18
+			fp_pitch = -0.16
 		"conveyor":
 			target_yaw = 0.15
 			target_pitch = -0.42
 			target_dist = 6.2
 			target_look = Vector3(0.2, 1.0, 0.0)
+			fp_pos = Vector3(1.2, 1.68, 2.75)
+			fp_yaw = 0.18
+			fp_pitch = -0.22
 		"plc":
 			target_yaw = 0.22
 			target_pitch = -0.22
 			target_dist = 2.6
 			target_look = Vector3(-2.15, 1.48, 1.95)
+			fp_pos = Vector3(-2.05, 1.56, 3.35)
+			fp_yaw = 0.16
+			fp_pitch = -0.06
 		"robot":
 			target_yaw = 0.85
 			target_pitch = -0.48
 			target_dist = 5.4
 			target_look = Vector3(5.6, 1.2, 0.5)
+			fp_pos = Vector3(6.8, 1.75, 3.6)
+			fp_yaw = 0.42
+			fp_pitch = -0.18
 
 func orbit_drag(delta_px: Vector2) -> void:
-	target_yaw -= delta_px.x * 0.007
-	target_pitch = clampf(target_pitch - delta_px.y * 0.006, -1.35, -0.08)
+	if camera_mode == "walk":
+		fp_yaw -= delta_px.x * 0.0055
+		fp_pitch = clampf(fp_pitch - delta_px.y * 0.0045, -0.95, 0.75)
+	else:
+		target_yaw -= delta_px.x * 0.007
+		target_pitch = clampf(target_pitch - delta_px.y * 0.006, -1.35, -0.08)
 
 func zoom_step(delta_dist: float) -> void:
 	target_dist = clampf(target_dist + delta_dist, 2.0, 16.0)
 
 func _update_camera_transform() -> void:
-	var offset := Vector3(
-		sin(cam_yaw) * cos(cam_pitch) * cam_dist,
-		-sin(cam_pitch) * cam_dist,
-		cos(cam_yaw) * cos(cam_pitch) * cam_dist
-	)
-	camera.look_at_from_position(cam_target + offset, cam_target, Vector3.UP)
+	if camera_mode == "walk":
+		camera.position = fp_pos
+		camera.rotation = Vector3(fp_pitch, fp_yaw, 0.0)
+	else:
+		var offset := Vector3(
+			sin(cam_yaw) * cos(cam_pitch) * cam_dist,
+			-sin(cam_pitch) * cam_dist,
+			cos(cam_yaw) * cos(cam_pitch) * cam_dist
+		)
+		camera.look_at_from_position(cam_target + offset, cam_target, Vector3.UP)
 
 func _spawn_box() -> void:
 	for b in boxes:
