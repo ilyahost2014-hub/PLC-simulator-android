@@ -1,5 +1,5 @@
 ; Engine configuration file.
-; Generated for Godot 4.3 Mobile (Native Android APK)
+; Godot 4.3 Fullscreen Landscape Mobile (1280x720 crisp UI scaling)
 
 config_version=5
 
@@ -13,11 +13,12 @@ config/icon="res://icon.svg"
 
 [display]
 
-window/size/viewport_width=1080
-window/size/viewport_height=2280
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/size/mode=3
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
-window/handheld/orientation=4
+window/handheld/orientation=6
 
 [input_devices]
 
